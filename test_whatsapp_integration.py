@@ -9,7 +9,11 @@ sys.path.insert(0, backend_dir)
 
 from app.main import app
 from app.core.config import settings
-from app.core.notification_service import sanitize_phone_number, _extract_template_body
+from app.core.notification_service import (
+    sanitize_phone_number,
+    _extract_template_body,
+    clean_recipient_name,
+)
 
 
 class TestWhatsAppIntegration(unittest.IsolatedAsyncioTestCase):
@@ -33,14 +37,28 @@ class TestWhatsAppIntegration(unittest.IsolatedAsyncioTestCase):
         # Local Qatar numbers (8 digits) -> prepends 974
         self.assertEqual(sanitize_phone_number("52013171"), "97452013171")
         self.assertEqual(sanitize_phone_number("33123456"), "97433123456")
+        # Qatar numbers with leading 0 (9 digits) -> strips 0 and prepends 974
+        self.assertEqual(sanitize_phone_number("052013171"), "97452013171")
 
         # Full international with formatting symbols
         self.assertEqual(sanitize_phone_number("+974 5201 3171"), "97452013171")
         self.assertEqual(sanitize_phone_number("+974-5201-3171"), "97452013171")
         self.assertEqual(sanitize_phone_number("00974 5201 3171"), "97452013171")
 
+        # Bangladesh numbers starting with 01
+        self.assertEqual(sanitize_phone_number("01842236265"), "8801842236265")
+        self.assertEqual(sanitize_phone_number("01792865431"), "8801792865431")
+
         # Other country code
         self.assertEqual(sanitize_phone_number("+1 (555) 123-4567"), "15551234567")
+
+    async def test_clean_recipient_name(self):
+        self.assertEqual(clean_recipient_name("bablu"), "Bablu")
+        self.assertEqual(clean_recipient_name("Md.Tayob ali"), "Tayob")
+        self.assertEqual(clean_recipient_name("Dr. Sarah Jenkins"), "Sarah")
+        self.assertEqual(clean_recipient_name("Mr. John"), "John")
+        self.assertEqual(clean_recipient_name(""), "Member")
+        self.assertEqual(clean_recipient_name(None), "Member")
 
     async def test_extract_template_body(self):
         # Plain message should remain untouched
@@ -54,6 +72,18 @@ class TestWhatsAppIntegration(unittest.IsolatedAsyncioTestCase):
             "If you have any questions, simply reply to this message. We look forward to seeing you at the studio."
         )
         self.assertEqual(_extract_template_body(full_paste), "Our December schedule is now live!")
+
+        # Pasted template with spaces between newlines and recipient name
+        messy_paste = (
+            "Hello Bablu, a message from Inara Yoga.\n \n"
+            "I hope you are having a great day.\n \n"
+            "If you have any questions, simply reply to this message. We look forward to seeing you at the studio."
+        )
+        self.assertEqual(_extract_template_body(messy_paste), "I hope you are having a great day.")
+
+        # Multi-line message should convert newlines to single space (prevent Meta Error 132018)
+        multi_line = "Line 1 notice\nLine 2 reminder"
+        self.assertEqual(_extract_template_body(multi_line), "Line 1 notice Line 2 reminder")
 
     async def test_webhook_verification_success(self):
         challenge = "random_challenge_xyz_12345"
