@@ -54,8 +54,12 @@ NotificationType = Literal["INFO", "SUCCESS", "WARNING", "ERROR", "REMINDER"]
 def sanitize_phone_number(phone: str) -> str:
     """
     Sanitize phone number to international E.164 digits format (without '+').
-    Qatar numbers are 8 digits (starting with 3, 5, 6, 7) -> prepends 974.
-    Bangladesh numbers starting with 01 (10 to 12 digits) -> prepends 88 (e.g. 8801...).
+    Qatar numbers:
+      - 8 digits (starting with 3, 5, 6, 7) -> prepends 974.
+      - 9 digits starting with 0 (e.g. 05... / 06...) -> strips 0 and prepends 974.
+    Bangladesh numbers:
+      - starting with 01 (10 to 12 digits, e.g. 01842236265) -> prepends 88.
+      - already starting with 8801 -> kept as-is.
     Already formatted numbers with country codes are kept as-is.
     """
     if not phone:
@@ -63,7 +67,9 @@ def sanitize_phone_number(phone: str) -> str:
     digits = re.sub(r"\D", "", phone)
     if digits.startswith("00"):
         digits = digits[2:]
-    if len(digits) == 8:
+    if len(digits) == 9 and digits.startswith("0") and digits[1] in ("3", "5", "6", "7"):
+        digits = f"974{digits[1:]}"
+    elif len(digits) == 8:
         digits = f"974{digits}"
     elif digits.startswith("01") and len(digits) in (10, 11, 12):
         digits = f"88{digits}"
@@ -239,23 +245,65 @@ async def _send_app(
         counters.failed += 1
 
 
-def _extract_template_body(message: str) -> str:
+def clean_recipient_name(raw_name: Optional[str]) -> str:
     """
-    Extract clean notification content if caller pasted the approved template text:
-    'Hello {{1}}, a message from Inara Yoga.\n\n<content>\n\nIf you have any questions...'
+    Extract a clean first name suitable for WhatsApp template {{1}}.
+    Strips titles (Md., Mr., Mrs., Dr.), splits dots, removes special chars,
+    and returns a clean, capitalized single-word name.
+    Falls back to 'Member' if name cannot be safely extracted.
     """
-    if not message:
-        return ""
-    text = message.strip()
-    if "Hello " in text and "a message from Inara Yoga" in text:
-        parts = [p.strip() for p in text.split("\n\n") if p.strip()]
-        if parts and "Hello " in parts[0] and "Inara Yoga" in parts[0]:
-            parts = parts[1:]
-        if parts and ("If you have any questions" in parts[-1] or "seeing you at the studio" in parts[-1]):
-            parts = parts[:-1]
-        if parts:
-            text = "\n\n".join(parts).strip()
-    return text
+    if not raw_name:
+        return "Member"
+    cleaned = re.sub(r"^(md|mr|mrs|dr|ms)\.?\s*", "", raw_name.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"\.(?=[a-zA-Z])", ". ", cleaned)
+    cleaned = re.sub(r"[^\w\s]", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    parts = [p for p in cleaned.split() if p.isalpha()]
+    if parts:
+        return parts[0].capitalize()
+    return "Member"
+
+
+def _extract_template_body(message: str, title: str = "") -> str:
+    """
+    Sanitize notification message body for WhatsApp template {{2}}.
+    Meta rejects any parameter containing newlines (\\r, \\n), tabs (\\t),
+    or 4+ consecutive spaces.
+    Strips template greetings/closings if user pasted the full template text.
+    Combines custom non-generic title with body using ': ' (never newlines).
+    """
+    text = (message or "").strip()
+    if text:
+        # Strip greeting if pasted
+        text = re.sub(r"^Hello\s+[^,]+,\s*a\s+message\s+from\s+Inara\s+Yoga\.?\s*", "", text, flags=re.IGNORECASE)
+        # Strip footer if pasted
+        text = re.sub(r"If you have any questions.*$", "", text, flags=re.IGNORECASE | re.DOTALL)
+        # Replace newlines, carriage returns, tabs with a single space
+        text = re.sub(r"[\r\n\t]+", " ", text)
+        # Collapse multi-spaces
+        text = re.sub(r"\s{2,}", " ", text).strip()
+
+    # Handle title if caller provided a specific custom title
+    clean_title = ""
+    if title:
+        t = re.sub(r"[\r\n\t]+", " ", title).strip()
+        t = re.sub(r"\s{2,}", " ", t)
+        if t.lower() not in ("inara yoga", "notification from inara yoga", "notification"):
+            clean_title = t
+
+    if clean_title and text:
+        final_body = f"{clean_title}: {text}"
+    elif clean_title:
+        final_body = clean_title
+    elif text:
+        final_body = text
+    else:
+        final_body = "Please check the Inara Yoga app for updates."
+
+    # Final safeguard against any accidental newlines or excess spaces
+    final_body = re.sub(r"[\r\n\t]+", " ", final_body)
+    final_body = re.sub(r"\s{2,}", " ", final_body).strip()
+    return final_body or "Please check the Inara Yoga app for updates."
 
 
 async def _send_whatsapp(
@@ -291,14 +339,10 @@ async def _send_whatsapp(
         if default_template:
             # 1. Recipient name for {{1}}
             name = getattr(user, "name", None) or getattr(user, "firstName", None) or ""
-            recipient_name = name.strip() if name and name.strip() else "Member"
+            recipient_name = clean_recipient_name(name)
 
             # 2. Notification content for {{2}}
-            body_text = _extract_template_body(message)
-            if title and title.strip() and title.strip().lower() not in ("inara yoga", "notification from inara yoga"):
-                body_text = f"*{title.strip()}*\n\n{body_text}" if body_text else title.strip()
-            if not body_text:
-                body_text = "Please check the Inara Yoga app for updates."
+            body_text = _extract_template_body(message, title=title)
 
             components = [
                 {
@@ -384,6 +428,12 @@ async def _whatsapp_send(
             },
         }
         if template_components:
+            # Defensive sanitization: ensure no text parameter ever contains \r, \n, \t or 4+ spaces
+            for comp in template_components:
+                for param in comp.get("parameters", []):
+                    if param.get("type") == "text" and "text" in param:
+                        val = re.sub(r"[\r\n\t]+", " ", str(param["text"]))
+                        param["text"] = re.sub(r"\s{2,}", " ", val).strip()
             payload["template"]["components"] = template_components
     else:
         body = f"*{title}*\n\n{message}" if title else message
@@ -443,8 +493,8 @@ async def send_whatsapp_direct(
     effective_lang = template_language or getattr(settings, "WHATSAPP_DEFAULT_TEMPLATE_LANG", "en")
 
     if effective_template and not template_components:
-        recipient_name = title.strip() if (title and title.strip().lower() not in ("inara yoga", "notification from inara yoga")) else "Member"
-        body_text = _extract_template_body(message) or "Please check the Inara Yoga app for updates."
+        recipient_name = clean_recipient_name(title)
+        body_text = _extract_template_body(message)
         template_components = [
             {
                 "type": "body",
@@ -519,4 +569,5 @@ __all__ = [
     "notify_user",
     "send_whatsapp_direct",
     "sanitize_phone_number",
+    "clean_recipient_name",
 ]
