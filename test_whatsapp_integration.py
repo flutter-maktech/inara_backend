@@ -9,7 +9,7 @@ sys.path.insert(0, backend_dir)
 
 from app.main import app
 from app.core.config import settings
-from app.core.notification_service import sanitize_phone_number, _extract_template_body
+from app.core.notification_service import sanitize_phone_number, _extract_template_body, sanitize_template_param
 
 
 class TestWhatsAppIntegration(unittest.IsolatedAsyncioTestCase):
@@ -54,6 +54,15 @@ class TestWhatsAppIntegration(unittest.IsolatedAsyncioTestCase):
             "If you have any questions, simply reply to this message. We look forward to seeing you at the studio."
         )
         self.assertEqual(_extract_template_body(full_paste), "Our December schedule is now live!")
+
+    async def test_sanitize_template_param(self):
+        # Strips newlines, tabs, and excess whitespace to prevent Meta Error 132018
+        multiline = "Your booking is confirmed\nWelcome to Inara\t\tYoga!    "
+        sanitized = sanitize_template_param(multiline)
+        self.assertNotIn("\n", sanitized)
+        self.assertNotIn("\r", sanitized)
+        self.assertNotIn("\t", sanitized)
+        self.assertEqual(sanitized, "Your booking is confirmed. Welcome to Inara Yoga!")
 
     async def test_webhook_verification_success(self):
         challenge = "random_challenge_xyz_12345"
