@@ -258,6 +258,29 @@ def _extract_template_body(message: str) -> str:
     return text
 
 
+def sanitize_template_param(text: str) -> str:
+    """
+    Meta WhatsApp Cloud API rule for positional template parameters:
+    'Param text cannot have new-line/tab characters or more than 4 consecutive spaces'.
+    Replaces newlines and tabs with clean spacing/punctuation
+    and collapses multiple spaces so Meta never rejects the message with error 132018.
+    """
+    if not text:
+        return ""
+    clean = text.replace("\r", "")
+    lines = [line.strip() for line in clean.split("\n") if line.strip()]
+    formatted_lines = []
+    for l in lines:
+        if l and l[-1] not in (".", "!", "?", ":", ",", ";", "-"):
+            formatted_lines.append(l + ".")
+        else:
+            formatted_lines.append(l)
+    clean = " ".join(formatted_lines)
+    clean = re.sub(r"\t+", " ", clean)
+    clean = re.sub(r" {2,}", " ", clean)
+    return clean.strip()
+
+
 async def _send_whatsapp(
     user: Any,
     title: str,
@@ -291,14 +314,14 @@ async def _send_whatsapp(
         if default_template:
             # 1. Recipient name for {{1}}
             name = getattr(user, "name", None) or getattr(user, "firstName", None) or ""
-            recipient_name = name.strip() if name and name.strip() else "Member"
+            recipient_name = sanitize_template_param(name) or "Member"
 
             # 2. Notification content for {{2}}
+            # Meta Error 132018: Positional params CANNOT have newlines, tabs, or 4+ spaces
             body_text = _extract_template_body(message)
             if title and title.strip() and title.strip().lower() not in ("inara yoga", "notification from inara yoga"):
-                body_text = f"*{title.strip()}*\n\n{body_text}" if body_text else title.strip()
-            if not body_text:
-                body_text = "Please check the Inara Yoga app for updates."
+                body_text = f"{title.strip()}: {body_text}" if body_text else title.strip()
+            body_text = sanitize_template_param(body_text) or "Please check the Inara Yoga app for updates."
 
             components = [
                 {
@@ -443,8 +466,9 @@ async def send_whatsapp_direct(
     effective_lang = template_language or getattr(settings, "WHATSAPP_DEFAULT_TEMPLATE_LANG", "en")
 
     if effective_template and not template_components:
-        recipient_name = title.strip() if (title and title.strip().lower() not in ("inara yoga", "notification from inara yoga")) else "Member"
-        body_text = _extract_template_body(message) or "Please check the Inara Yoga app for updates."
+        raw_name = title.strip() if (title and title.strip().lower() not in ("inara yoga", "notification from inara yoga")) else "Member"
+        recipient_name = sanitize_template_param(raw_name) or "Member"
+        body_text = sanitize_template_param(_extract_template_body(message)) or "Please check the Inara Yoga app for updates."
         template_components = [
             {
                 "type": "body",
