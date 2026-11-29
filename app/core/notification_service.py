@@ -285,6 +285,24 @@ def sanitize_template_param(text: str) -> str:
     return clean.strip()
 
 
+def clean_recipient_name(raw_name: str) -> str:
+    """
+    Format recipient name for WhatsApp templates (e.g. {{1}}).
+    Strips titles (Md., Mr., Dr.) and resolves dot-separated words so Meta's
+    anti-phishing filter never misidentifies names like 'Md.Tayob' as URLs/domains.
+    Extracts the clean first name (e.g. 'Tayob').
+    """
+    if not raw_name:
+        return "Member"
+    cleaned = re.sub(r"^(md|mr|mrs|dr|ms)\.?\s*", "", raw_name.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"\.(?=[a-zA-Z])", ". ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    parts = cleaned.split()
+    if parts:
+        return parts[0].capitalize()
+    return "Member"
+
+
 async def _send_whatsapp(
     user: Any,
     title: str,
@@ -318,12 +336,13 @@ async def _send_whatsapp(
         if default_template:
             # 1. Recipient name for {{1}}
             name = getattr(user, "name", None) or getattr(user, "firstName", None) or ""
-            recipient_name = sanitize_template_param(name) or "Member"
+            recipient_name = clean_recipient_name(name)
 
             # 2. Notification content for {{2}}
             # Meta Error 132018: Positional params CANNOT have newlines, tabs, or 4+ spaces
             body_text = _extract_template_body(message)
-            if title and title.strip() and title.strip().lower() not in ("inara yoga", "notification from inara yoga"):
+            generic_titles = ("inara", "inara yoga", "notification from inara", "notification from inara yoga")
+            if title and title.strip() and title.strip().lower() not in generic_titles:
                 body_text = f"{title.strip()}: {body_text}" if body_text else title.strip()
             body_text = sanitize_template_param(body_text) or "Please check the Inara Yoga app for updates."
 
@@ -470,8 +489,7 @@ async def send_whatsapp_direct(
     effective_lang = template_language or getattr(settings, "WHATSAPP_DEFAULT_TEMPLATE_LANG", "en")
 
     if effective_template and not template_components:
-        raw_name = title.strip() if (title and title.strip().lower() not in ("inara yoga", "notification from inara yoga")) else "Member"
-        recipient_name = sanitize_template_param(raw_name) or "Member"
+        recipient_name = clean_recipient_name(title)
         body_text = sanitize_template_param(_extract_template_body(message)) or "Please check the Inara Yoga app for updates."
         template_components = [
             {
