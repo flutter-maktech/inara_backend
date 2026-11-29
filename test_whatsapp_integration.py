@@ -33,6 +33,7 @@ class TestWhatsAppIntegration(unittest.IsolatedAsyncioTestCase):
         # Local Qatar numbers (8 digits) -> prepends 974
         self.assertEqual(sanitize_phone_number("52013171"), "97452013171")
         self.assertEqual(sanitize_phone_number("33123456"), "97433123456")
+        self.assertEqual(sanitize_phone_number("052013171"), "97452013171")
 
         # Full international with formatting symbols
         self.assertEqual(sanitize_phone_number("+974 5201 3171"), "97452013171")

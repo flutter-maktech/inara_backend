@@ -63,6 +63,10 @@ def sanitize_phone_number(phone: str) -> str:
     digits = re.sub(r"\D", "", phone)
     if digits.startswith("00"):
         digits = digits[2:]
+    # Qatar local mobile numbers (8 digits starting with 3, 5, 6, 7).
+    # If user typed a single leading 0 (e.g. 055501234), strip it.
+    if len(digits) == 9 and digits.startswith("0") and digits[1] in "3567":
+        digits = digits[1:]
     if len(digits) == 8:
         digits = f"974{digits}"
     elif digits.startswith("01") and len(digits) in (10, 11, 12):
