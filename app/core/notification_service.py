@@ -299,7 +299,13 @@ def _extract_template_body(message: str, title: str = "") -> str:
     if title:
         t = re.sub(r"[\r\n\t]+", " ", title).strip()
         t = re.sub(r"\s{2,}", " ", t)
-        if t.lower() not in ("inara yoga", "notification from inara yoga", "notification"):
+        if t.lower() not in (
+            "inara",
+            "inara yoga",
+            "notification from inara",
+            "notification from inara yoga",
+            "notification",
+        ):
             clean_title = t
 
     if clean_title and text:
