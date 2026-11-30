@@ -50,3 +50,12 @@ class MarkReadRequest(BaseModel):
 class GenericMessageResponse(BaseModel):
     message: str
     affected: int = 0
+
+
+class RegisterDeviceTokenRequest(BaseModel):
+    token: str = Field(..., min_length=10, description="FCM registration token")
+    platform: str = Field(default="android", description="Device platform: android | ios | web")
+
+
+class UnregisterDeviceTokenRequest(BaseModel):
+    token: str = Field(..., min_length=10, description="FCM registration token to remove")

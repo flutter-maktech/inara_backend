@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     WHATSAPP_DEFAULT_TEMPLATE_NAME: str = "inara_member_message"
     WHATSAPP_DEFAULT_TEMPLATE_LANG: str = "en"
 
+    # ── Firebase Cloud Messaging (Push Notifications) ─
+    FIREBASE_CREDENTIALS_PATH: Optional[str] = None
+    FIREBASE_CREDENTIALS_JSON: Optional[str] = None
+
     # ── Read-only Service API Keys ────────────────────
     # Static, GET-only credentials for machine-to-machine reporting.
     # See app/core/service_keys.py and app/core/service_key_middleware.py.
