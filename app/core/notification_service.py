@@ -44,6 +44,7 @@ from typing import Any, Literal, Optional, Sequence
 
 from app.db.db_client import prisma
 from app.core.config import settings
+from app.core.fcm_service import send_fcm_to_user
 
 log = logging.getLogger(__name__)
 
@@ -238,8 +239,18 @@ async def _send_app(
         }
         if action_url:
             payload["actionUrl"] = action_url
-        await prisma.notification.create(data=payload)
+        created = await prisma.notification.create(data=payload)
         counters.sent_app += 1
+
+        # Dispatch FCM mobile push notification (non-fatal if FCM is not configured or fails)
+        await send_fcm_to_user(
+            user_id=user.id,
+            title=title,
+            body=message,
+            notification_type=notification_type,
+            action_url=action_url,
+            notification_id=getattr(created, "id", None),
+        )
     except Exception as exc:
         log.error("In-app notification failed for user %s: %s", user.id, exc)
         counters.failed += 1

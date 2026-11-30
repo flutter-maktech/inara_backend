@@ -179,6 +179,7 @@ model User {
   createdCourses          Course[]            @relation("CourseInstructor")
   instructorClasses       Classes[]           @relation("ClassInstructor")
   notifications           Notification[]
+  deviceTokens            DeviceToken[]
   bookings                Booking[]
   orders                  Order[]
   wishlists               Wishlist[]
@@ -818,6 +819,20 @@ model Notification {
   user      User             @relation(fields: [userId], references: [id])
 
   @@map("notifications")
+}
+
+model DeviceToken {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  token     String   @unique
+  platform  String   @default("android")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_tokens")
 }
 
 model LegalDocument {

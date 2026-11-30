@@ -31,6 +31,7 @@ from app.models.notification_model import (
     MarkReadRequest,
     NotificationItem,
     NotificationListResponse,
+    RegisterDeviceTokenRequest,
     UnreadCountResponse,
 )
 
@@ -180,6 +181,69 @@ async def mark_read(
     return GenericMessageResponse(
         message="Notifications marked as read.",
         affected=affected,
+    )
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# DEVICE FCM TOKENS (PUSH NOTIFICATIONS)
+# ════════════════════════════════════════════════════════════════════════════
+
+@router.post(
+    "/register-token",
+    response_model=GenericMessageResponse,
+    summary="Register FCM Device Token",
+)
+async def register_device_token(
+    data: RegisterDeviceTokenRequest,
+    current_user=Depends(get_current_active_user),
+) -> GenericMessageResponse:
+    """
+    Register or reassign an FCM device token for the authenticated user.
+    Upserting by unique `token` ensures a shared device only receives
+    notifications for the currently logged-in user.
+    """
+    clean_token = data.token.strip()
+    platform = (data.platform or "android").strip().lower()
+    if platform not in ("android", "ios", "web"):
+        platform = "android"
+
+    await prisma.devicetoken.upsert(
+        where={"token": clean_token},
+        data={
+            "create": {
+                "userId": current_user.id,
+                "token": clean_token,
+                "platform": platform,
+            },
+            "update": {
+                "userId": current_user.id,
+                "platform": platform,
+            },
+        },
+    )
+
+    return GenericMessageResponse(
+        message="Device token registered successfully.",
+        affected=1,
+    )
+
+
+@router.delete(
+    "/unregister-token",
+    response_model=GenericMessageResponse,
+    summary="Unregister FCM Device Token",
+)
+async def unregister_device_token(
+    token: str = Query(..., min_length=10, description="FCM token to unregister"),
+    current_user=Depends(get_current_active_user),
+) -> GenericMessageResponse:
+    """Remove the caller's device token (typically called on logout)."""
+    deleted = await prisma.devicetoken.delete_many(
+        where={"token": token.strip(), "userId": current_user.id}
+    )
+    return GenericMessageResponse(
+        message="Device token unregistered.",
+        affected=deleted,
     )
 
 

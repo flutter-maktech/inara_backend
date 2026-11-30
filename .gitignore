@@ -4,9 +4,11 @@
 
 # ── Secrets (NEVER commit) ────────────────────────────────
 !.env.example
+.env
 _env
 *.key
 *.pem
+*firebase-adminsdk*.json
 
 # ── Python ────────────────────────────────────────────────
 __pycache__/
