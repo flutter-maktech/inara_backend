@@ -49,12 +49,13 @@ class InstructorBrief(BaseModel):
     """
     id: str
     name: str
-    email: str
+    email: Optional[str] = None
     phone: Optional[str] = None
     avatar: Optional[str] = None
     backgroundImage: Optional[str] = None
     speciality: Optional[str] = None
     bio: Optional[str] = None
+    instructorType: str = "LEAD"
     totalClasses: int = 0       # standalone Classes entity count
     totalCourses: int = 0       # standalone Courses entity count
     favouredBy: int = 0         # unique users who wishlisted any class or course
@@ -86,12 +87,13 @@ class InstructorProfile(BaseModel):
     """
     id: str
     name: str
-    email: str
+    email: Optional[str] = None
     phone: Optional[str] = None
     avatar: Optional[str] = None
     backgroundImage: Optional[str] = None
     speciality: Optional[str] = None
     bio: Optional[str] = None
+    instructorType: str = "LEAD"
     joinedAt: datetime
     totalClasses: int = 0
     totalCourses: int = 0
@@ -107,6 +109,21 @@ class InstructorProfile(BaseModel):
 # ============================================
 # INSTRUCTOR UPDATE
 # ============================================
+
+class DropInInstructorCreate(BaseModel):
+    """
+    Fields to create a Drop-in Instructor directly from the Admin Dashboard.
+    Drop-in instructors have profiles for class/course assignments only,
+    with no login credentials or portal access.
+    """
+    name: str
+    phone: Optional[str] = None
+    email: Optional[EmailStr] = None
+    speciality: Optional[str] = None
+    bio: Optional[str] = None
+    avatar: Optional[str] = None
+    backgroundImage: Optional[str] = None
+
 
 class InstructorUpdate(BaseModel):
     """

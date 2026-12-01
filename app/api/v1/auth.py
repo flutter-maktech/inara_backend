@@ -145,10 +145,15 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
     """
     user = await prisma.user.find_unique(where={"email": form_data.username})
 
-    if not user or not security.verify_password(form_data.password, user.passwordHash):
+    if not user or not user.passwordHash or not security.verify_password(form_data.password, user.passwordHash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password"
+        )
+    if str(getattr(user, "instructorType", "LEAD") or "LEAD") == "DROP_IN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Drop-in instructors do not have portal login access"
         )
     if not user.isVerified:
         raise HTTPException(
@@ -284,7 +289,7 @@ async def forgot_password(data: PasswordResetRequest):
     - Always returns 200 (generic message) to avoid user enumeration.
     """
     user = await prisma.user.find_unique(where={"email": data.email})
-    if not user or is_service_account_email(user.email):
+    if not user or is_service_account_email(user.email) or str(getattr(user, "instructorType", "LEAD") or "LEAD") == "DROP_IN":
         # Return a generic 200 to avoid leaking whether an email exists
         # (service accounts never get password-reset codes)
         return {"message": "If that email is registered, a password-reset code has been sent."}

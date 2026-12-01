@@ -18,6 +18,7 @@ from pydantic import EmailStr
 from app.core.cloudinary_service import upload_image
 
 from app.models.instructor_model import (
+    DropInInstructorCreate,
     InstructorListResponse,
     InstructorProfile,
     InstructorUpdate,
@@ -35,6 +36,7 @@ router = APIRouter()
 @router.get("/export/excel")
 async def export_instructors_to_excel(
     search: Optional[str] = None,
+    instructorType: Optional[str] = Query(None, description="Filter by LEAD or DROP_IN"),
     current_user=Depends(get_current_active_user)
 ):
     """
@@ -45,7 +47,8 @@ async def export_instructors_to_excel(
     """
     excel_file = await InstructorService.export_instructors_to_excel(
         caller_id=current_user.id,
-        search=search
+        search=search,
+        instructor_type=instructorType,
     )
     return Response(
         content=excel_file.read(),
@@ -61,6 +64,7 @@ async def export_instructors_to_excel(
 @router.get("", response_model=InstructorListResponse)
 async def get_all_instructors(
     search: Optional[str] = None,
+    instructorType: Optional[str] = Query(None, description="Filter by LEAD or DROP_IN"),
     page: int = 1,
     pageSize: int = 10,
     current_user=Depends(get_current_active_user)
@@ -69,14 +73,82 @@ async def get_all_instructors(
     Returns paginated instructor list.
 
     **Columns:** Name/Speciality, Total Classes, Favoured By, Total Students, Joined
-    **Features:** Search by instructor name
+    **Features:** Search by instructor name, optional filter by LEAD / DROP_IN
     **Access:** Admin / Manager only
     """
     return await InstructorService.get_all_instructors(
         caller_id=current_user.id,
         search=search,
         page=page,
-        page_size=pageSize
+        page_size=pageSize,
+        instructor_type=instructorType,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────
+# CREATE DROP-IN INSTRUCTOR (NO PORTAL ACCESS / NO LOGIN)
+# ─────────────────────────────────────────────────────────────────
+
+async def _handle_create_drop_in(
+    name: str,
+    phone: Optional[str],
+    email: Optional[str],
+    speciality: Optional[str],
+    bio: Optional[str],
+    avatar: Optional[UploadFile],
+    backgroundImage: Optional[UploadFile],
+    caller_id: str,
+) -> InstructorProfile:
+    avatar_url = None
+    if avatar and avatar.filename:
+        avatar_url = await upload_image(avatar, folder="instructors/avatars")
+
+    background_url = None
+    if backgroundImage and backgroundImage.filename:
+        background_url = await upload_image(backgroundImage, folder="instructors/backgrounds")
+
+    clean_email = email.strip() if email and email.strip() else None
+
+    create_obj = DropInInstructorCreate(
+        name=name,
+        phone=phone,
+        email=clean_email,
+        speciality=speciality,
+        bio=bio,
+        avatar=avatar_url,
+        backgroundImage=background_url,
+    )
+    return await InstructorService.create_drop_in_instructor(
+        caller_id=caller_id,
+        data=create_obj,
+    )
+
+
+@router.post("/drop-in", response_model=InstructorProfile, status_code=201)
+@router.post("", response_model=InstructorProfile, status_code=201)
+async def create_drop_in_instructor(
+    name: str = Form(...),
+    phone: Optional[str] = Form(None),
+    email: Optional[str] = Form(None),
+    speciality: Optional[str] = Form(None),
+    bio: Optional[str] = Form(None),
+    avatar: UploadFile = File(default=None),
+    backgroundImage: UploadFile = File(default=None),
+    current_user=Depends(get_current_active_user),
+):
+    """
+    Create a Drop-in Instructor profile directly from the Admin Dashboard.
+    No login credentials, invitation email, or portal access is created.
+    """
+    return await _handle_create_drop_in(
+        name=name,
+        phone=phone,
+        email=email,
+        speciality=speciality,
+        bio=bio,
+        avatar=avatar,
+        backgroundImage=backgroundImage,
+        caller_id=current_user.id,
     )
 
 

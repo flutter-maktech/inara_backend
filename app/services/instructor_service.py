@@ -13,6 +13,7 @@ from fastapi import HTTPException, status
 
 from app.db.db_client import prisma
 from app.models.instructor_model import (
+    DropInInstructorCreate,
     InstructorBrief,
     InstructorListResponse,
     InstructorProfile,
@@ -20,7 +21,7 @@ from app.models.instructor_model import (
     UpcomingClassBrief,
     UpcomingCourseBrief,
 )
-from prisma.enums import UserRole, ClassStatus, CourseStatus
+from prisma.enums import UserRole, InstructorType, ClassStatus, CourseStatus
 from app.core.permissions import is_owner_or_allowed as _is_owner_or_allowed, Resource as _Resource
 from app.core.account_deletion_service import purge_and_delete_user
 
@@ -121,6 +122,7 @@ class InstructorService:
             backgroundImage=user.address,   
             speciality=user.speciality,     
             bio=user.bio,                   
+            instructorType=str(getattr(user, "instructorType", "LEAD") or "LEAD"),
             totalClasses=stats["total_classes"],
             totalCourses=stats["total_courses"],
             favouredBy=stats["favoured_by"],
@@ -138,6 +140,7 @@ class InstructorService:
         search: Optional[str],
         page: int,
         page_size: int,
+        instructor_type: Optional[str] = None,
     ) -> InstructorListResponse:
         """
         Paginated instructor list.
@@ -147,6 +150,12 @@ class InstructorService:
         await InstructorService._require_admin_or_manager(caller_id)
 
         where: Dict[str, Any] = {"role": UserRole.INSTRUCTOR, "isActive": True}
+        if instructor_type:
+            normalized = instructor_type.strip().upper()
+            if normalized in ("LEAD", "DROP_IN"):
+                where["instructorType"] = (
+                    InstructorType.DROP_IN if normalized == "DROP_IN" else InstructorType.LEAD
+                )
         if search:
             where["OR"] = [
                 {"name":  {"contains": search, "mode": "insensitive"}},
@@ -274,6 +283,7 @@ class InstructorService:
             backgroundImage=user.address,   # backgroundImage → user.address (unchanged)
             speciality=user.speciality,     # speciality → user.speciality (dedicated column)
             bio=user.bio,                   # bio → user.bio (dedicated column)
+            instructorType=str(getattr(user, "instructorType", "LEAD") or "LEAD"),
             joinedAt=user.createdAt,
             totalClasses=stats["total_classes"],
             totalCourses=stats["total_courses"],
@@ -282,6 +292,57 @@ class InstructorService:
             upcomingClasses=upcoming_classes,
             upcomingCourses=upcoming_courses,
         )
+
+    # ─────────────────────────────────────────
+    # 2B. CREATE DROP-IN INSTRUCTOR (NO PORTAL ACCESS)
+    # ─────────────────────────────────────────
+
+    @staticmethod
+    async def create_drop_in_instructor(
+        caller_id: str,
+        data: DropInInstructorCreate,
+    ) -> InstructorProfile:
+        """
+        Create a Drop-in Instructor profile directly (Admin / Manager only).
+        Drop-in instructors have NO login credentials, NO password, and NO
+        portal access — they exist strictly for class/course assignments.
+        """
+        await InstructorService._require_admin_or_manager(caller_id)
+
+        clean_name = (data.name or "").strip()
+        if not clean_name:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Instructor name is required",
+            )
+
+        clean_email = str(data.email).strip().lower() if data.email else None
+        if clean_email:
+            existing = await prisma.user.find_unique(where={"email": clean_email})
+            if existing:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Email already in use by another account",
+                )
+
+        user = await prisma.user.create(
+            data={
+                "name": clean_name,
+                "email": clean_email,
+                "passwordHash": None,
+                "phone": data.phone.strip() if data.phone else None,
+                "speciality": data.speciality.strip() if data.speciality else None,
+                "bio": data.bio.strip() if data.bio else None,
+                "avatar": data.avatar,
+                "address": data.backgroundImage,
+                "role": UserRole.INSTRUCTOR,
+                "instructorType": InstructorType.DROP_IN,
+                "isActive": True,
+                "isVerified": False,
+            }
+        )
+
+        return await InstructorService.get_instructor_profile(user.id)
 
     # ─────────────────────────────────────────
     # 3. UPDATE INSTRUCTOR
@@ -373,11 +434,18 @@ class InstructorService:
     async def export_instructors_to_excel(
         caller_id: str,
         search: Optional[str] = None,
+        instructor_type: Optional[str] = None,
     ) -> BytesIO:
         """Export full instructor list to .xlsx — Admin / Manager only."""
         await InstructorService._require_admin_or_manager(caller_id)
 
         where: Dict[str, Any] = {"role": UserRole.INSTRUCTOR, "isActive": True}
+        if instructor_type:
+            normalized = instructor_type.strip().upper()
+            if normalized in ("LEAD", "DROP_IN"):
+                where["instructorType"] = (
+                    InstructorType.DROP_IN if normalized == "DROP_IN" else InstructorType.LEAD
+                )
         if search:
             where["OR"] = [
                 {"name":  {"contains": search, "mode": "insensitive"}},
@@ -389,9 +457,11 @@ class InstructorService:
         export_data = []
         for user in users:
             stats = await InstructorService._compute_instructor_stats(user.id)
+            inst_type = str(getattr(user, "instructorType", "LEAD") or "LEAD")
             export_data.append({
                 "Name":           user.name,
-                "Email":          user.email,
+                "Type":           "Drop-in" if inst_type == "DROP_IN" else "Lead",
+                "Email":          user.email or "N/A",
                 "Phone":          user.phone or "N/A",
                 "Speciality":     user.speciality or "N/A",   
                 "Bio":            user.bio or "N/A",           
