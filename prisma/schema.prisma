@@ -19,6 +19,11 @@ enum UserRole {
   USER
 }
 
+enum InstructorType {
+  LEAD
+  DROP_IN
+}
+
 enum MembershipStatus {
   ACTIVE
   EXPIRED
@@ -135,13 +140,14 @@ enum WalletTransactionType {
 // ============================================
 
 model User {
-  id                      String    @id @default(cuid())
-  email                   String    @unique
-  passwordHash            String    @map("password_hash")
-  name                    String    @map("name")
+  id                      String          @id @default(cuid())
+  email                   String?         @unique
+  passwordHash            String?         @map("password_hash")
+  name                    String          @map("name")
   phone                   String?
   gender                  String?
-  role                    UserRole  @default(USER)
+  role                    UserRole        @default(USER)
+  instructorType          InstructorType  @default(LEAD) @map("instructor_type")
   avatar                  String?
   speciality              String?
   bio                     String?

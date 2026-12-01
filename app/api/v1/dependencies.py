@@ -68,4 +68,9 @@ async def get_current_user(
 async def get_current_active_user(current_user = Depends(get_current_user)):
     if not current_user.isActive:
         raise HTTPException(status_code=400, detail="Inactive user")
+    if str(getattr(current_user, "instructorType", "LEAD") or "LEAD") == "DROP_IN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Drop-in instructors do not have portal access",
+        )
     return current_user
