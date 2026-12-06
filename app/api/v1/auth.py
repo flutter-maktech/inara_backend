@@ -20,9 +20,11 @@ from app.core import security
 from app.core.config import settings
 from app.core.email import send_otp_email
 from app.core.service_keys import is_service_account_email
+from app.core.social_auth_service import authenticate_social_user
 from app.models.auth import (
     LoginRequest, RegisterRequest,
     Token, AccessToken,
+    SocialAuthRequest, SocialAuthToken,
     OTPVerifyRequest,
     PasswordResetRequest, PasswordResetConfirm,
     RefreshTokenRequest, LogoutRequest,
@@ -364,3 +366,39 @@ async def reset_password(data: PasswordResetConfirm):
     await _revoke_all_refresh_tokens(data.email)
 
     return {"message": "Password reset successfully. Please log in again."}
+
+
+# ── Social Sign-In (Google & Apple) ───────────────────────────────────────────
+
+async def _issue_social_tokens(provider: str, data: SocialAuthRequest) -> SocialAuthToken:
+    user, is_new_user = await authenticate_social_user(
+        provider=provider,
+        id_token=data.idToken,
+        fallback_name=data.name,
+        fallback_email=str(data.email) if data.email else None,
+        phone=data.phone,
+    )
+    token_data = {"sub": user.email}
+    access_token = security.create_access_token(data=token_data)
+    refresh_token = security.create_refresh_token(data=token_data)
+    await _store_refresh_token(user.email, refresh_token)
+
+    has_phone = bool(getattr(user, "phone", None) and str(user.phone).strip())
+    return SocialAuthToken(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        requiresPhone=not has_phone,
+        isNewUser=is_new_user,
+    )
+
+
+@router.post("/google", response_model=SocialAuthToken, status_code=status.HTTP_200_OK)
+async def google_sign_in(data: SocialAuthRequest):
+    """Authenticate or register a user using a Google Sign-In ID token."""
+    return await _issue_social_tokens("google", data)
+
+
+@router.post("/apple", response_model=SocialAuthToken, status_code=status.HTTP_200_OK)
+async def apple_sign_in(data: SocialAuthRequest):
+    """Authenticate or register a user using an Apple Sign-In identity token."""
+    return await _issue_social_tokens("apple", data)

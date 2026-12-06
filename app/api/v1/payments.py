@@ -71,6 +71,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.responses import HTMLResponse
 
 from app.api.v1.dependencies import get_current_active_user
+from app.core.phone_utils import require_valid_user_phone
 from app.core.config import settings
 from app.core.payment_service import PaymentService
 from app.models.payment_model import (
@@ -523,6 +524,7 @@ async def pay_for_booking(
     }
     ```
     """
+    require_valid_user_phone(current_user)
     return await BookingPaymentService.initiate_booking_payment(
         user_id=current_user.id,
         class_id=data.class_id,
@@ -595,6 +597,7 @@ async def pay_for_course(
     }
     ```
     """
+    require_valid_user_phone(current_user)
     return await BookingPaymentService.initiate_course_booking_payment(
         user_id=current_user.id,
         course_id=data.course_id,
@@ -752,6 +755,7 @@ async def buy_membership(
     }
     ```
     """
+    require_valid_user_phone(current_user)
     return await MembershipPaymentService.initiate_membership_purchase(
         user_id=current_user.id,
         membership_plan_id=data.membership_plan_id,
@@ -864,6 +868,7 @@ async def buy_package(
     }
     ```
     """
+    require_valid_user_phone(current_user)
     return await PackagePaymentService.initiate_package_purchase(
         user_id=current_user.id,
         package_id=data.package_id,
@@ -977,6 +982,7 @@ async def checkout_order(
     }
     ```
     """
+    require_valid_user_phone(current_user)
     return await StorePaymentService.create_order_and_pay(
         user_id=current_user.id,
         items=[{"product_id": i.product_id, "quantity": i.quantity} for i in data.items],
