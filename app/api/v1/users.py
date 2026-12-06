@@ -11,6 +11,7 @@ User profile endpoints:
 
 from fastapi import APIRouter, Depends, status, HTTPException, File, Form, Query, UploadFile
 from app.core.cloudinary_service import upload_image
+from app.core.phone_utils import normalize_and_validate_phone
 from app.core.security import verify_password, get_password_hash
 from app.core.account_deletion_service import purge_and_delete_user
 from typing import Literal, Optional
@@ -122,6 +123,18 @@ async def update_user(
 
     **Note:** This endpoint uses `multipart/form-data` to support avatar uploads.
     """
+    if phone is not None:
+        if phone.strip():
+            try:
+                phone = normalize_and_validate_phone(phone)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                )
+        else:
+            phone = None
+
     avatar_url = None
     if avatar and avatar.filename:
         avatar_url = await upload_image(avatar, folder="users/avatars")

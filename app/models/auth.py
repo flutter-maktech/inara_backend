@@ -7,6 +7,7 @@ Pydantic schemas for authentication endpoints.
 import re
 from pydantic import BaseModel, EmailStr, field_validator
 from typing import Optional
+from app.core.phone_utils import normalize_and_validate_phone
 
 
 # ── Token Responses ───────────────────────────────────────────────────────────
@@ -16,6 +17,12 @@ class Token(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+
+
+class SocialAuthToken(Token):
+    """Response returned on Google / Apple social sign-in."""
+    requiresPhone: bool = False
+    isNewUser: bool = False
 
 
 class AccessToken(BaseModel):
@@ -61,6 +68,28 @@ class RegisterRequest(BaseModel):
         if not (1 <= day <= 31):
             raise ValueError("Day must be between 01 and 31")
         return v
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        return normalize_and_validate_phone(v)
+
+
+class SocialAuthRequest(BaseModel):
+    """Payload for POST /auth/google or POST /auth/apple."""
+    idToken: str
+    name: Optional[str] = None
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = None
+
+    @field_validator("phone")
+    @classmethod
+    def validate_social_phone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        return normalize_and_validate_phone(v)
 
 
 class OTPVerifyRequest(BaseModel):
