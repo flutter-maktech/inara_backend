@@ -285,8 +285,14 @@ def _extract_template_body(message: str, title: str = "") -> str:
     """
     text = (message or "").strip()
     if text:
-        # Strip greeting if pasted
+        # Strip greeting if pasted (both inara_member_message and inara_yoga_utility)
         text = re.sub(r"^Hello\s+[^,]+,\s*a\s+message\s+from\s+Inara\s+Yoga\.?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(
+            r"^Hi\s+[^,]+,\s*This\s+is\s+an\s+update\s+regarding\s+your\s+Inara\s+Yoga\s+account\s+and\s+bookings:?\s*",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        )
         # Strip footer if pasted
         text = re.sub(r"If you have any questions.*$", "", text, flags=re.IGNORECASE | re.DOTALL)
         # Replace newlines, carriage returns, tabs with a single space
