@@ -272,6 +272,14 @@ class SendNotificationRequest(BaseModel):
         "INFO",
         description="Notification severity / icon hint for the mobile client.",
     )
+    whatsappTemplate: Optional[str] = Field(
+        None,
+        description="Optional WhatsApp template override: 'inara_yoga_utility' or 'inara_member_message'.",
+    )
+    whatsappTemplate: Optional[str] = Field(
+        None,
+        description="Optional WhatsApp template override: 'inara_yoga_utility' or 'inara_member_message'.",
+    )
 
 
 class SendNotificationResponse(BaseModel):
