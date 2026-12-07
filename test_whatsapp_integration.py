@@ -29,7 +29,7 @@ class TestWhatsAppIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(settings.WHATSAPP_API_VERSION, "v19.0")
         self.assertEqual(settings.WHATSAPP_BUSINESS_ACCOUNT_ID, "2022478045055062")
         self.assertEqual(settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN, "inara_waba_verify_2026")
-        self.assertEqual(settings.WHATSAPP_DEFAULT_TEMPLATE_NAME, "inara_member_message")
+        self.assertEqual(settings.WHATSAPP_DEFAULT_TEMPLATE_NAME, "inara_yoga_utility")
         self.assertEqual(settings.WHATSAPP_DEFAULT_TEMPLATE_LANG, "en")
         self.assertTrue(len(settings.WHATSAPP_ACCESS_TOKEN) > 50)
 
