@@ -93,8 +93,8 @@ def _verify_apple_token_sync(identity_token: str) -> dict:
             identity_token,
             signing_key.key,
             algorithms=["RS256"],
+            audience=["com.inara.georgeapp", "com.inara.georgeapp.signin"],
             issuer=_APPLE_ISSUER,
-            options={"verify_aud": False},
         )
         if claims and claims.get("sub"):
             return {
