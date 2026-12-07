@@ -827,6 +827,7 @@ class MemberService:
             notification_type=data.notificationType,
             send_via_app=use_app,
             send_via_whatsapp=use_whatsapp,
+            whatsapp_template=data.whatsappTemplate,
         )
 
         status_msg = "Notifications dispatched successfully"

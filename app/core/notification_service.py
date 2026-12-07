@@ -117,6 +117,7 @@ async def dispatch_push_notification(
     send_via_app: bool = True,
     send_via_whatsapp: bool = False,
     action_url: Optional[str] = None,
+    whatsapp_template: Optional[str] = None,
 ) -> dict:
     """
     Dispatch a notification to a batch of users across the requested
@@ -163,7 +164,13 @@ async def dispatch_push_notification(
             ))
         if send_via_whatsapp:
             tasks.append(asyncio.create_task(
-                _send_whatsapp(user, title, message, counters)
+                _send_whatsapp(
+                    user,
+                    title,
+                    message,
+                    counters,
+                    template_override=whatsapp_template,
+                )
             ))
 
     if tasks:
@@ -334,6 +341,7 @@ async def _send_whatsapp(
     title: str,
     message: str,
     counters: "_Counter",
+    template_override: Optional[str] = None,
 ) -> None:
     """Send a WhatsApp Business Cloud API message (using approved template if configured)."""
     enabled = getattr(user, "whatsappNotificationsEnabled", True)
@@ -356,7 +364,11 @@ async def _send_whatsapp(
         return
 
     try:
-        default_template = getattr(settings, "WHATSAPP_DEFAULT_TEMPLATE_NAME", None)
+        allowed_templates = {"inara_yoga_utility", "inara_member_message"}
+        override = template_override.strip() if template_override and template_override.strip() else None
+        if override and override not in allowed_templates:
+            override = None
+        default_template = override or getattr(settings, "WHATSAPP_DEFAULT_TEMPLATE_NAME", None)
         default_lang = getattr(settings, "WHATSAPP_DEFAULT_TEMPLATE_LANG", "en")
 
         if default_template:
