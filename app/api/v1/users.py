@@ -9,7 +9,7 @@ User profile endpoints:
   DELETE /users                  → Permanently delete your own account (USER role only)
 """
 
-from fastapi import APIRouter, Depends, status, HTTPException, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, status, HTTPException, File, Form, Query, Request, UploadFile
 from app.core.cloudinary_service import upload_image
 from app.core.phone_utils import normalize_and_validate_phone
 from app.core.security import verify_password, get_password_hash
@@ -95,6 +95,7 @@ async def get_attendance_stats(
 
 @router.patch("/update", response_model=UserResponse, status_code=status.HTTP_200_OK)
 async def update_user(
+    request: Request,
     name: Optional[str] = Form(None),
     bio: Optional[str] = Form(None),
     phone: Optional[str] = Form(None),
@@ -123,6 +124,11 @@ async def update_user(
 
     **Note:** This endpoint uses `multipart/form-data` to support avatar uploads.
     """
+    form = await request.form()
+    if "phone" in form and phone is None:
+        raw_phone = form.get("phone")
+        phone = raw_phone if isinstance(raw_phone, str) else ""
+
     clear_phone = False
     if phone is not None:
         if phone.strip():
