@@ -364,7 +364,7 @@ async def get_my_upcoming_bookings(
         where={
             "userId":  user_id,
             "classId": {"not": None},
-            "status":  {"in": ["CONFIRMED", "PENDING"]},
+            "status":  "CONFIRMED",
         },
         include={"classes": {"include": {"instructor": True}}},
         order={"bookedAt": "desc"},
@@ -417,7 +417,7 @@ async def get_my_upcoming_bookings(
         where={
             "userId":   user_id,
             "courseId": {"not": None},
-            "status":   {"in": ["CONFIRMED", "PENDING"]},
+            "status":   "CONFIRMED",
         },
         include={"course": {"include": {"instructor": True}}},
         order={"bookedAt": "desc"},
