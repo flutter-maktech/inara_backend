@@ -10,7 +10,10 @@ os.chdir(backend_dir)
 sys.path.insert(0, backend_dir)
 
 from app.api.v1.settings import get_my_upcoming_bookings
-from app.services.booking_payment_service import _release_pending_and_validate_booking
+from app.services.booking_payment_service import (
+    _release_pending_and_validate_booking,
+    _upsert_pending_gateway_booking,
+)
 
 
 class TestPendingGatewayBookingFix(unittest.IsolatedAsyncioTestCase):
@@ -131,6 +134,62 @@ class TestPendingGatewayBookingFix(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(booking_mock.find_many.await_count, 2)
         for call in booking_mock.find_many.await_args_list:
             self.assertEqual(call.kwargs["where"]["status"], "CONFIRMED")
+
+    async def test_upsert_pending_reuses_cancelled_row_for_unique_constraint(self):
+        existing_row = SimpleNamespace(id="b_old", status="CANCELLED")
+        updated_row = SimpleNamespace(id="b_old", status="PENDING")
+        booking_mock = SimpleNamespace(
+            find_first=AsyncMock(return_value=existing_row),
+            update=AsyncMock(return_value=updated_row),
+            create=AsyncMock(),
+        )
+
+        with patch("app.services.booking_payment_service.prisma") as prisma_mock:
+            prisma_mock.booking = booking_mock
+            res = await _upsert_pending_gateway_booking(
+                user_id="u1",
+                target_field="classId",
+                target_id="cls_1",
+                amount=20.0,
+            )
+
+        self.assertEqual(res.id, "b_old")
+        booking_mock.create.assert_not_awaited()
+        booking_mock.update.assert_awaited_once()
+        update_kwargs = booking_mock.update.await_args.kwargs
+        self.assertEqual(update_kwargs["where"], {"id": "b_old"})
+        self.assertEqual(update_kwargs["data"]["status"], "PENDING")
+        self.assertEqual(update_kwargs["data"]["paymentMethod"], "GATEWAY")
+        self.assertEqual(update_kwargs["data"]["amountPaid"], 20.0)
+
+    async def test_upsert_pending_creates_when_no_prior_row(self):
+        created_row = SimpleNamespace(id="b_new", status="PENDING")
+        booking_mock = SimpleNamespace(
+            find_first=AsyncMock(return_value=None),
+            update=AsyncMock(),
+            create=AsyncMock(return_value=created_row),
+        )
+
+        with patch("app.services.booking_payment_service.prisma") as prisma_mock:
+            prisma_mock.booking = booking_mock
+            res = await _upsert_pending_gateway_booking(
+                user_id="u1",
+                target_field="courseId",
+                target_id="crs_1",
+                amount=50.0,
+            )
+
+        self.assertEqual(res.id, "b_new")
+        booking_mock.update.assert_not_awaited()
+        booking_mock.create.assert_awaited_once_with(
+            data={
+                "userId": "u1",
+                "courseId": "crs_1",
+                "status": "PENDING",
+                "paymentMethod": "GATEWAY",
+                "amountPaid": 50.0,
+            }
+        )
 
 
 if __name__ == "__main__":

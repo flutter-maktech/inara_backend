@@ -378,15 +378,12 @@ class BookingPaymentService:
                 data={"availableSeat": cls.availableSeat - 1},
             )
 
-        # Create PENDING booking
-        booking = await prisma.booking.create(
-            data={
-                "userId": user_id,
-                "classId": class_id,
-                "status": "PENDING",
-                "paymentMethod": "GATEWAY",
-                "amountPaid": effective_amount,
-            }
+        # Create or reuse PENDING booking (Booking enforces unique [userId, classId])
+        booking = await _upsert_pending_gateway_booking(
+            user_id=user_id,
+            target_field="classId",
+            target_id=class_id,
+            amount=effective_amount,
         )
 
         log = await prisma.paymentlog.create(
@@ -777,15 +774,12 @@ class BookingPaymentService:
                 data={"availableSeat": course.availableSeat - 1},
             )
 
-        # Create PENDING booking (courseId set, classId null)
-        booking = await prisma.booking.create(
-            data={
-                "userId": user_id,
-                "courseId": course_id,
-                "status": "PENDING",
-                "paymentMethod": "GATEWAY",
-                "amountPaid": amount,
-            }
+        # Create or reuse PENDING booking (Booking enforces unique [userId, courseId])
+        booking = await _upsert_pending_gateway_booking(
+            user_id=user_id,
+            target_field="courseId",
+            target_id=course_id,
+            amount=amount,
         )
 
         log = await prisma.paymentlog.create(
@@ -1089,3 +1083,38 @@ async def _release_pending_and_validate_booking(
         )
 
     return entity
+
+
+async def _upsert_pending_gateway_booking(
+    *,
+    user_id: str,
+    target_field: str,
+    target_id: str,
+    amount: float,
+) -> object:
+    """Create or reuse a booking row as PENDING for a gateway payment attempt."""
+    existing = await prisma.booking.find_first(
+        where={"userId": user_id, target_field: target_id}
+    )
+    if existing:
+        return await prisma.booking.update(
+            where={"id": existing.id},
+            data={
+                "status": "PENDING",
+                "paymentMethod": "GATEWAY",
+                "amountPaid": amount,
+                "paymentLogId": None,
+                "bookedAt": datetime.now(timezone.utc),
+                "cancelledAt": None,
+                "notes": None,
+            },
+        )
+    return await prisma.booking.create(
+        data={
+            "userId": user_id,
+            target_field: target_id,
+            "status": "PENDING",
+            "paymentMethod": "GATEWAY",
+            "amountPaid": amount,
+        }
+    )
