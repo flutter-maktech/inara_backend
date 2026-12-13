@@ -125,16 +125,14 @@ class BookingPaymentService:
         if cls.status != "SCHEDULED":
             raise HTTPException(status_code=400, detail="Class is not available for booking")
 
-        # Seat availability
-        if cls.availableSeat is not None and cls.availableSeat <= 0:
-            raise HTTPException(status_code=400, detail="No available seats in this class")
-
-        # Duplicate booking guard
-        existing = await prisma.booking.find_first(
-            where={"userId": user_id, "classId": class_id}
+        cls = await _release_pending_and_validate_booking(
+            user_id=user_id,
+            target_field="classId",
+            target_id=class_id,
+            entity=cls,
+            entity_model=prisma.classes,
+            entity_label="class",
         )
-        if existing and existing.status not in ("CANCELLED",):
-            raise HTTPException(status_code=409, detail="You already have an active booking for this class")
 
         user = await prisma.user.find_unique(where={"id": user_id})
         if not user:
@@ -685,16 +683,14 @@ class BookingPaymentService:
         if course.status != "SCHEDULED":
             raise HTTPException(status_code=400, detail="Course is not available for booking")
 
-        # Seat availability
-        if course.availableSeat is not None and course.availableSeat <= 0:
-            raise HTTPException(status_code=400, detail="No available seats in this course")
-
-        # Duplicate booking guard
-        existing = await prisma.booking.find_first(
-            where={"userId": user_id, "courseId": course_id}
+        course = await _release_pending_and_validate_booking(
+            user_id=user_id,
+            target_field="courseId",
+            target_id=course_id,
+            entity=course,
+            entity_model=prisma.course,
+            entity_label="course",
         )
-        if existing and existing.status not in ("CANCELLED",):
-            raise HTTPException(status_code=409, detail="You already have an active booking for this course")
 
         user = await prisma.user.find_unique(where={"id": user_id})
         if not user:
@@ -1040,3 +1036,56 @@ async def _restore_package_session(membership_id: str) -> bool:
         membership_id, current_used, restored_used,
     )
     return True
+
+
+async def _release_pending_and_validate_booking(
+    *,
+    user_id: str,
+    target_field: str,
+    target_id: str,
+    entity: object,
+    entity_model: object,
+    entity_label: str,
+) -> object:
+    """Reject duplicate CONFIRMED bookings, release abandoned PENDING checkouts, and validate seats."""
+    active_bookings = await prisma.booking.find_many(
+        where={
+            "userId": user_id,
+            target_field: target_id,
+            "status": {"in": ["CONFIRMED", "PENDING"]},
+        }
+    )
+
+    if any(b.status == "CONFIRMED" for b in active_bookings):
+        raise HTTPException(
+            status_code=409,
+            detail=f"You already have an active booking for this {entity_label}",
+        )
+
+    pending_bookings = [b for b in active_bookings if b.status == "PENDING"]
+    if pending_bookings:
+        for pending in pending_bookings:
+            await prisma.booking.update(
+                where={"id": pending.id},
+                data={
+                    "status": "CANCELLED",
+                    "notes": "Cancelled due to abandoned gateway checkout retry",
+                },
+            )
+        if getattr(entity, "availableSeat", None) is not None:
+            restored_seats = entity.availableSeat + len(pending_bookings)
+            max_participants = getattr(entity, "maxParticipants", None)
+            if max_participants is not None:
+                restored_seats = min(restored_seats, max_participants)
+            entity = await entity_model.update(
+                where={"id": target_id},
+                data={"availableSeat": restored_seats},
+            )
+
+    if getattr(entity, "availableSeat", None) is not None and entity.availableSeat <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No available seats in this {entity_label}",
+        )
+
+    return entity
