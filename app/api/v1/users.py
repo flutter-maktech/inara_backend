@@ -123,6 +123,7 @@ async def update_user(
 
     **Note:** This endpoint uses `multipart/form-data` to support avatar uploads.
     """
+    clear_phone = False
     if phone is not None:
         if phone.strip():
             try:
@@ -134,6 +135,7 @@ async def update_user(
                 )
         else:
             phone = None
+            clear_phone = True
 
     avatar_url = None
     if avatar and avatar.filename:
@@ -148,9 +150,13 @@ async def update_user(
         avatar=avatar_url,
     )
 
+    update_data = update_obj.model_dump(exclude_unset=True, exclude_none=True)
+    if clear_phone:
+        update_data["phone"] = None
+
     updated_user = await prisma.user.update(
         where={"id": current_user.id},
-        data=update_obj.model_dump(exclude_unset=True, exclude_none=True),
+        data=update_data,
     )
     return updated_user
 

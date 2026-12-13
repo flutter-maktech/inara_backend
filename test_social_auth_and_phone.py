@@ -2,12 +2,14 @@ import os
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 
 backend_dir = os.path.dirname(os.path.abspath(__file__))
 os.chdir(backend_dir)
 sys.path.insert(0, backend_dir)
 
+from app.api.v1.users import update_user
 from app.core.phone_utils import normalize_and_validate_phone, require_valid_user_phone
 from app.main import app
 
@@ -46,6 +48,46 @@ class TestSocialAuthAndPhone(unittest.TestCase):
         paths = {route.path for route in app.routes}
         self.assertIn("/api/v1/auth/google", paths)
         self.assertIn("/api/v1/auth/apple", paths)
+
+
+class TestUpdateUserPhoneClearing(unittest.IsolatedAsyncioTestCase):
+    async def test_empty_phone_string_clears_phone_to_none(self):
+        user_mock = SimpleNamespace(update=AsyncMock(return_value=SimpleNamespace(id="u1", phone=None)))
+        current_user = SimpleNamespace(id="u1")
+
+        with patch("app.api.v1.users.prisma") as prisma_mock:
+            prisma_mock.user = user_mock
+            await update_user(
+                name=None,
+                bio=None,
+                phone="",
+                gender=None,
+                dateOfBirth=None,
+                avatar=None,
+                current_user=current_user,
+            )
+
+        user_mock.update.assert_awaited_once()
+        self.assertEqual(user_mock.update.await_args.kwargs["data"], {"phone": None})
+
+    async def test_omitted_phone_does_not_overwrite_phone(self):
+        user_mock = SimpleNamespace(update=AsyncMock(return_value=SimpleNamespace(id="u1", phone="+97452013171")))
+        current_user = SimpleNamespace(id="u1")
+
+        with patch("app.api.v1.users.prisma") as prisma_mock:
+            prisma_mock.user = user_mock
+            await update_user(
+                name="Updated Name",
+                bio=None,
+                phone=None,
+                gender=None,
+                dateOfBirth=None,
+                avatar=None,
+                current_user=current_user,
+            )
+
+        user_mock.update.assert_awaited_once()
+        self.assertEqual(user_mock.update.await_args.kwargs["data"], {"name": "Updated Name"})
 
 
 if __name__ == "__main__":
