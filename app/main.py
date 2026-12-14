@@ -11,11 +11,6 @@ from app.api.v1 import (
     payments, notifications, settings as settings_router, whatsapp_webhook,
 )
 
-import app.helpers.date_helper
-import app.helpers.file_helper
-import app.helpers.string_helper
-import app.helpers.validation_helper
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
