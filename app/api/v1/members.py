@@ -46,7 +46,7 @@ from app.models.member_model import (
     AcceptMemberInvitationRequest,
     AcceptMemberInvitationResponse,
 )
-from app.services.member_service import MemberService
+from app.services.member_service import MemberService, build_store_qr_url
 from app.core.cloudinary_service import upload_image
 from app.api.v1.dependencies import get_current_active_user
 
@@ -264,10 +264,7 @@ async def accept_member_invitation_form(request: Request, token: str):
     android_url = settings.ANDROID_APP_URL
 
     # QR code pointing to the Android store (universal camera fallback)
-    qr_api_url = (
-        f"https://api.qrserver.com/v1/create-qr-code/"
-        f"?size=180x180&data={android_url}&color=1a237e&bgcolor=ffffff&margin=10"
-    )
+    qr_api_url = build_store_qr_url(android_url, size=180)
 
     html = f"""<!DOCTYPE html>
 <html lang="en">

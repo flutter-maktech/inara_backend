@@ -60,8 +60,8 @@ class Settings(BaseSettings):
     APP_FALLBACK_URL: str = "https://inara-backend.maktechapp.cloud"
 
     # ── App Store links (used in invitation acceptance flow) ──────────
-    IOS_APP_URL: str = "https://apps.apple.com/app/inara-yoga"
-    ANDROID_APP_URL: str = "https://play.google.com/store/apps/details?id=com.inara.yoga"
+    IOS_APP_URL: str = "https://apps.apple.com/app/inara-yoga/id6759218108"
+    ANDROID_APP_URL: str = "https://play.google.com/store/apps/details?id=com.inara.georgeapp"
 
     # ── Dashboard sign-in URL ──────────────────────────
     # Where newly onboarded team members (Admin/Manager/Instructor) land

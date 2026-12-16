@@ -5,6 +5,7 @@ MemberService — Business logic for the Members section.
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any
 from io import BytesIO
+from urllib.parse import quote
 import secrets
 
 import pandas as pd
@@ -175,6 +176,15 @@ def _send_member_invitation_email(
         return False
 
 
+def build_store_qr_url(target_url: str, size: int = 180) -> str:
+    """Build a URL-encoded QR image URL so query params like `&hl=en` are preserved."""
+    encoded = quote(target_url, safe="")
+    return (
+        f"https://api.qrserver.com/v1/create-qr-code/"
+        f"?size={size}x{size}&data={encoded}&color=1a237e&bgcolor=ffffff&margin=10"
+    )
+
+
 def _send_member_welcome_notification_email(
     email_to: str,
     name: str,
@@ -190,10 +200,7 @@ def _send_member_welcome_notification_email(
     android_url = settings.ANDROID_APP_URL
 
     # QR code pointing to the Android store (universal fallback for scanning)
-    qr_url = (
-        f"https://api.qrserver.com/v1/create-qr-code/"
-        f"?size=160x160&data={android_url}&color=1a237e&bgcolor=ffffff&margin=10"
-    )
+    qr_url = build_store_qr_url(android_url, size=160)
 
     html_content = f"""<!DOCTYPE html>
 <html lang="en">
