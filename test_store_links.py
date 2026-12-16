@@ -46,6 +46,11 @@ class TestStoreLinksAndQrEncoding(unittest.IsolatedAsyncioTestCase):
         self.assertIn("https://apps.apple.com/app/inara-yoga/id6759218108", body)
         self.assertIn("https://play.google.com/store/apps/details?id=com.inara.georgeapp", body)
         self.assertIn("data=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.inara.georgeapp", body)
+        self.assertIn("<svg", body)
+        self.assertIn("Download on the", body)
+        self.assertIn("Google Play", body)
+        self.assertNotIn("🍎", body)
+        self.assertNotIn("🤖", body)
 
 
 if __name__ == "__main__":

@@ -260,23 +260,35 @@ def _send_member_welcome_notification_email(
                         <!-- iOS -->
                         <td style="padding-right:12px;">
                           <a href="{ios_url}"
-                             style="display:inline-block;padding:12px 28px;
-                                    background:#000000;color:#ffffff;
-                                    font-size:14px;font-weight:600;
+                             style="display:inline-block;padding:10px 20px;min-width:155px;
+                                    background:#000000;color:#ffffff;text-align:left;
                                     text-decoration:none;border-radius:8px;
-                                    border:1.5px solid #000000;">
-                            🍎 App Store (iOS)
+                                    border:1.5px solid #333333;">
+                            <span style="display:block;font-size:10px;font-weight:500;
+                                         line-height:1.2;color:#e0e0e0;">
+                              Download on the
+                            </span>
+                            <span style="display:block;font-size:16px;font-weight:700;
+                                         line-height:1.2;color:#ffffff;">
+                              App Store
+                            </span>
                           </a>
                         </td>
                         <!-- Android -->
                         <td>
                           <a href="{android_url}"
-                             style="display:inline-block;padding:12px 28px;
-                                    background:#1a237e;color:#ffffff;
-                                    font-size:14px;font-weight:600;
+                             style="display:inline-block;padding:10px 20px;min-width:155px;
+                                    background:#000000;color:#ffffff;text-align:left;
                                     text-decoration:none;border-radius:8px;
-                                    border:1.5px solid #1a237e;">
-                            🤖 Google Play
+                                    border:1.5px solid #333333;">
+                            <span style="display:block;font-size:10px;font-weight:500;
+                                         line-height:1.2;color:#e0e0e0;text-transform:uppercase;">
+                              GET IT ON
+                            </span>
+                            <span style="display:block;font-size:16px;font-weight:700;
+                                         line-height:1.2;color:#ffffff;">
+                              Google Play
+                            </span>
                           </a>
                         </td>
                       </tr>
