@@ -398,16 +398,21 @@ async def accept_member_invitation_form(request: Request, token: str):
       flex-wrap: wrap; margin-bottom: 28px;
     }}
     .store-btn {{
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 13px 22px; border-radius: 10px;
-      font-size: 14px; font-weight: 700; text-decoration: none;
+      display: inline-flex; align-items: center; gap: 11px;
+      padding: 10px 18px; border-radius: 10px;
+      min-width: 174px; height: 54px;
+      background: #000000; color: #ffffff;
+      border: 1.5px solid #333333;
+      text-decoration: none; text-align: left;
       transition: opacity 0.2s, transform 0.15s;
       white-space: nowrap;
     }}
     .store-btn:hover {{ opacity: 0.88; transform: translateY(-2px); }}
-    .store-btn.ios     {{ background: #000; color: #fff; }}
-    .store-btn.android {{ background: #1a237e; color: #fff; }}
-    .store-btn .icon   {{ font-size: 18px; }}
+    .store-btn svg {{ flex-shrink: 0; display: block; }}
+    .store-btn .btn-text {{ display: flex; flex-direction: column; line-height: 1.15; }}
+    .store-btn .btn-sub {{ font-size: 10px; font-weight: 500; letter-spacing: 0.3px; opacity: 0.9; }}
+    .store-btn .btn-sub.upper {{ text-transform: uppercase; letter-spacing: 0.5px; }}
+    .store-btn .btn-title {{ font-size: 16px; font-weight: 700; letter-spacing: -0.2px; }}
 
     /* QR code */
     .qr-section {{ text-align: center; padding-top: 4px; }}
@@ -489,10 +494,25 @@ async def accept_member_invitation_form(request: Request, token: str):
         <!-- App Store Buttons -->
         <div class="store-btns">
           <a id="iosBtn" href="#" class="store-btn ios" target="_blank" rel="noopener">
-            <span class="icon">🍎</span> App Store
+            <svg width="22" height="26" viewBox="0 0 384 512" fill="#FFFFFF" aria-hidden="true">
+              <path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/>
+            </svg>
+            <span class="btn-text">
+              <span class="btn-sub">Download on the</span>
+              <span class="btn-title">App Store</span>
+            </span>
           </a>
           <a id="androidBtn" href="#" class="store-btn android" target="_blank" rel="noopener">
-            <span class="icon">🤖</span> Google Play
+            <svg width="22" height="22" viewBox="0 0 512 512" aria-hidden="true">
+              <path fill="#4285F4" d="M56 36 L56 476 L296 256 Z"/>
+              <path fill="#34A853" d="M56 36 L376 208.5 L296 256 Z"/>
+              <path fill="#EA4335" d="M56 476 L296 256 L376 303.5 Z"/>
+              <path fill="#FBBC04" d="M296 256 L376 208.5 L464 256 L376 303.5 Z"/>
+            </svg>
+            <span class="btn-text">
+              <span class="btn-sub upper">Get it on</span>
+              <span class="btn-title">Google Play</span>
+            </span>
           </a>
         </div>
 
