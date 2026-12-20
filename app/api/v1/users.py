@@ -98,6 +98,7 @@ async def update_user(
     request: Request,
     name: Optional[str] = Form(None),
     bio: Optional[str] = Form(None),
+    speciality: Optional[str] = Form(None),
     phone: Optional[str] = Form(None),
     gender: Optional[str] = Form(None),
     # Day + month only — year intentionally excluded for privacy.
@@ -107,6 +108,7 @@ async def update_user(
         description="Birthday in DD-MM format (day and month only). E.g. '25-12' for 25th December."
     ),
     avatar: UploadFile = File(default=None),
+    backgroundImage: UploadFile = File(default=None),
     current_user: UserResponse = Depends(get_current_active_user),
 ):
     """
@@ -115,21 +117,23 @@ async def update_user(
     All fields are optional — send only what needs to change.
 
     **Fields:**
-    - `name`         : Display name
-    - `bio`          : Short bio / about text
-    - `phone`        : Phone number
-    - `gender`       : Gender
-    - `dateOfBirth`  : Birthday in DD-MM format (day + month only, e.g. "25-12")
-    - `avatar`       : Profile picture (uploaded as multipart file)
+    - `name`            : Display name
+    - `bio`             : Short bio / about text
+    - `speciality`      : Instructor speciality (e.g. Vinyasa, Ashtanga)
+    - `phone`           : Phone number
+    - `gender`          : Gender
+    - `dateOfBirth`     : Birthday in DD-MM format (day + month only, e.g. "25-12")
+    - `avatar`          : Profile picture (uploaded as multipart file)
+    - `backgroundImage` : Cover/background image (uploaded as multipart file)
 
-    **Note:** This endpoint uses `multipart/form-data` to support avatar uploads.
+    **Note:** This endpoint uses `multipart/form-data` to support image uploads.
     """
     form = await request.form()
     if "phone" in form and phone is None:
         raw_phone = form.get("phone")
         phone = raw_phone if isinstance(raw_phone, str) else ""
 
-    clear_phone = False
+    clear_fields: set[str] = set()
     if phone is not None:
         if phone.strip():
             try:
@@ -141,24 +145,44 @@ async def update_user(
                 )
         else:
             phone = None
-            clear_phone = True
+            clear_fields.add("phone")
+
+    for text_field in ("bio", "speciality"):
+        if text_field in form:
+            raw_val = form.get(text_field)
+            if isinstance(raw_val, str) and not raw_val.strip():
+                if text_field == "bio":
+                    bio = None
+                elif text_field == "speciality":
+                    speciality = None
+                clear_fields.add(text_field)
+
+    is_instructor = str(getattr(current_user, "role", "")).upper() == "INSTRUCTOR"
 
     avatar_url = None
     if avatar and avatar.filename:
-        avatar_url = await upload_image(avatar, folder="users/avatars")
+        avatar_folder = "instructors/avatars" if is_instructor else "users/avatars"
+        avatar_url = await upload_image(avatar, folder=avatar_folder)
+
+    background_url = None
+    if backgroundImage and backgroundImage.filename:
+        bg_folder = "instructors/backgrounds" if is_instructor else "users/backgrounds"
+        background_url = await upload_image(backgroundImage, folder=bg_folder)
 
     update_obj = UserUpdate(
-        name=name,
-        bio=bio,
+        name=name.strip() if isinstance(name, str) and name.strip() else None,
+        bio=bio.strip() if isinstance(bio, str) and bio.strip() else None,
+        speciality=speciality.strip() if isinstance(speciality, str) and speciality.strip() else None,
         phone=phone,
         gender=gender,
         dateOfBirth=dateOfBirth,
         avatar=avatar_url,
+        address=background_url,
     )
 
     update_data = update_obj.model_dump(exclude_unset=True, exclude_none=True)
-    if clear_phone:
-        update_data["phone"] = None
+    for field in clear_fields:
+        update_data[field] = None
 
     updated_user = await prisma.user.update(
         where={"id": current_user.id},
