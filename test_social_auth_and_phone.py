@@ -131,6 +131,92 @@ class TestUpdateUserPhoneClearing(unittest.IsolatedAsyncioTestCase):
             {"name": "Updated Name"},
         )
 
+    async def test_instructor_profile_me_and_update_include_speciality_and_background_image(self):
+        instructor_row = SimpleNamespace(
+            id="inst_1",
+            email="lead@inarayoga.com",
+            name="Lead Coach",
+            bio="10 years experience",
+            speciality="Vinyasa Flow",
+            avatar="https://cdn.example.com/avatar.png",
+            address="https://cdn.example.com/bg.png",
+            phone="+97455505301",
+            gender="Female",
+            dateOfBirth=None,
+            role="INSTRUCTOR",
+            isActive=True,
+            isVerified=True,
+            createdAt=datetime.now(timezone.utc),
+        )
+        updated_row = SimpleNamespace(
+            id="inst_1",
+            email="lead@inarayoga.com",
+            name="Lead Coach Updated",
+            bio="Ashtanga and breathwork",
+            speciality="Ashtanga",
+            avatar="https://cdn.example.com/new-avatar.png",
+            address="https://cdn.example.com/new-bg.png",
+            phone="+97455505301",
+            gender="Female",
+            dateOfBirth=None,
+            role="INSTRUCTOR",
+            isActive=True,
+            isVerified=True,
+            createdAt=datetime.now(timezone.utc),
+        )
+        user_mock = SimpleNamespace(update=AsyncMock(return_value=updated_row))
+        app.dependency_overrides[get_current_active_user] = lambda: instructor_row
+        try:
+            with patch("app.api.v1.users.prisma") as prisma_mock, patch(
+                "app.api.v1.users.upload_image",
+                new_callable=AsyncMock,
+                side_effect=[
+                    "https://cdn.example.com/new-avatar.png",
+                    "https://cdn.example.com/new-bg.png",
+                ],
+            ) as mock_upload:
+                prisma_mock.user = user_mock
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app),
+                    base_url="http://test",
+                ) as client:
+                    me_res = await client.get("/api/v1/users/me")
+                    patch_res = await client.patch(
+                        "/api/v1/users/update",
+                        data={
+                            "name": "Lead Coach Updated",
+                            "speciality": "Ashtanga",
+                            "bio": "Ashtanga and breathwork",
+                            "phone": "55505301",
+                        },
+                        files={
+                            "avatar": ("avatar.png", b"pngbytes", "image/png"),
+                            "backgroundImage": ("bg.png", b"bgbytes", "image/png"),
+                        },
+                    )
+        finally:
+            app.dependency_overrides.pop(get_current_active_user, None)
+
+        self.assertEqual(me_res.status_code, 200)
+        self.assertEqual(me_res.json()["speciality"], "Vinyasa Flow")
+        self.assertEqual(me_res.json()["backgroundImage"], "https://cdn.example.com/bg.png")
+
+        self.assertEqual(patch_res.status_code, 200)
+        self.assertEqual(patch_res.json()["speciality"], "Ashtanga")
+        self.assertEqual(patch_res.json()["backgroundImage"], "https://cdn.example.com/new-bg.png")
+        self.assertEqual(mock_upload.await_count, 2)
+        self.assertEqual(
+            user_mock.update.await_args.kwargs["data"],
+            {
+                "name": "Lead Coach Updated",
+                "bio": "Ashtanga and breathwork",
+                "speciality": "Ashtanga",
+                "avatar": "https://cdn.example.com/new-avatar.png",
+                "address": "https://cdn.example.com/new-bg.png",
+                "phone": "+97455505301",
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
