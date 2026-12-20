@@ -43,6 +43,7 @@ from app.core.service_keys import (
     rate_limiter,
     redact_personal_data,
     resolve_service_principal,
+    should_redact_response,
 )
 
 logger = logging.getLogger("inara.service_keys")
@@ -159,7 +160,7 @@ class ServiceKeyMiddleware:
         scope["state"]["service_principal"] = principal.user
         scope["state"]["service_key_fingerprint"] = fp
 
-        redact = settings.SERVICE_KEY_REDACT_PERSONAL_DATA or profile.force_redaction
+        redact = should_redact_response(path, profile)
         held_start: dict = {}
         body_chunks: list = []
 
