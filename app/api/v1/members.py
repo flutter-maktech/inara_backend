@@ -47,6 +47,20 @@ from app.models.member_model import (
     AcceptMemberInvitationResponse,
 )
 from app.services.member_service import MemberService, build_store_qr_url
+from app.core.branding import (
+    BRAND_BORDER,
+    BRAND_CREAM,
+    BRAND_CREAM_SOFT,
+    BRAND_MUTED,
+    BRAND_PRIMARY,
+    BRAND_PRIMARY_DARK,
+    BRAND_TEXT,
+    STUDIO_ADDRESS,
+    STUDIO_NAME,
+    STUDIO_PHONE,
+    STUDIO_PHONE_URI,
+    get_logo_url,
+)
 from app.core.cloudinary_service import upload_image
 from app.api.v1.dependencies import get_current_active_user
 
@@ -257,8 +271,9 @@ async def accept_member_invitation_form(request: Request, token: str):
     Membership selection happens inside the app — not in this web flow.
     """
     from app.core.config import settings
-    base_url   = _get_public_base_url(request)
-    accept_api = f"{base_url}/api/v1/members/invitations/accept"
+    base_url    = _get_public_base_url(request)
+    accept_api  = f"{base_url}/api/v1/members/invitations/accept"
+    logo_url    = get_logo_url(base_url)
 
     ios_url     = settings.IOS_APP_URL
     android_url = settings.ANDROID_APP_URL
@@ -271,7 +286,7 @@ async def accept_member_invitation_form(request: Request, token: str):
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Join {settings.APP_NAME}</title>
+  <title>Join {STUDIO_NAME}</title>
   <style>
     *, *::before, *::after {{ box-sizing: border-box; margin: 0; padding: 0; }}
 
@@ -280,54 +295,62 @@ async def accept_member_invitation_form(request: Request, token: str):
       display: flex;
       align-items: center;
       justify-content: center;
-      background: linear-gradient(135deg, #e8eaf6 0%, #f4f4f7 100%);
+      background: linear-gradient(135deg, {BRAND_CREAM} 0%, {BRAND_CREAM_SOFT} 100%);
       font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
       padding: 24px;
+      color: {BRAND_TEXT};
     }}
 
     .card {{
       background: #fff;
       border-radius: 16px;
-      box-shadow: 0 6px 36px rgba(0,0,0,0.10);
+      border: 1px solid {BRAND_BORDER};
+      box-shadow: 0 8px 32px rgba(103,81,70,0.12);
       width: 100%;
       max-width: 460px;
       overflow: hidden;
     }}
 
     .card-header {{
-      background: linear-gradient(135deg, #1a237e, #283593);
-      padding: 36px 40px 28px;
+      background: {BRAND_CREAM_SOFT};
+      padding: 30px 36px 22px;
       text-align: center;
+      border-bottom: 2px solid {BRAND_CREAM};
     }}
-    .card-header h1 {{ color: #fff; font-size: 24px; font-weight: 700; letter-spacing: -0.3px; }}
-    .card-header p  {{ color: #c5cae9; font-size: 13px; margin-top: 6px; }}
+    .card-header img.logo {{
+      width: 108px; height: auto; display: block; margin: 0 auto 12px;
+    }}
+    .card-header p  {{
+      color: {BRAND_PRIMARY}; font-size: 12px; font-weight: 700;
+      letter-spacing: 1.2px; text-transform: uppercase;
+    }}
 
-    .card-body {{ padding: 36px 40px 32px; }}
+    .card-body {{ padding: 32px 36px 28px; }}
 
     /* Steps */
     .step         {{ display: none; }}
     .step.active  {{ display: block; }}
 
-    h2 {{ font-size: 19px; color: #1a1a2e; font-weight: 700; margin-bottom: 5px; }}
-    .subtitle {{ font-size: 13px; color: #888; margin-bottom: 24px; line-height: 1.5; }}
+    h2 {{ font-size: 19px; color: {BRAND_TEXT}; font-weight: 700; margin-bottom: 5px; }}
+    .subtitle {{ font-size: 13px; color: {BRAND_MUTED}; margin-bottom: 22px; line-height: 1.5; }}
 
     /* Form fields */
     .form-group {{ margin-bottom: 18px; }}
-    label {{ display: block; font-size: 12px; font-weight: 700; color: #555;
+    label {{ display: block; font-size: 12px; font-weight: 700; color: {BRAND_PRIMARY};
              text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px; }}
     input {{
       width: 100%; padding: 12px 15px;
-      border: 1.5px solid #dde0e8; border-radius: 8px;
-      font-size: 14px; color: #1a1a2e;
+      border: 1.5px solid {BRAND_BORDER}; border-radius: 8px;
+      font-size: 14px; color: {BRAND_TEXT};
       transition: border-color 0.2s, box-shadow 0.2s; outline: none;
-      background: #fafafa;
+      background: {BRAND_CREAM_SOFT};
     }}
     input:focus {{
-      border-color: #283593;
-      box-shadow: 0 0 0 3px rgba(40,53,147,0.10);
+      border-color: {BRAND_PRIMARY};
+      box-shadow: 0 0 0 3px rgba(103,81,70,0.12);
       background: #fff;
     }}
-    input::placeholder {{ color: #bbb; }}
+    input::placeholder {{ color: #b5a79d; }}
 
     /* Gender selector */
     .gender-group {{
@@ -335,28 +358,28 @@ async def accept_member_invitation_form(request: Request, token: str):
     }}
     .gender-btn {{
       flex: 1; min-width: 110px;
-      padding: 10px 8px; border: 1.5px solid #dde0e8;
-      border-radius: 8px; background: #fafafa;
-      font-size: 13px; font-weight: 600; color: #555;
+      padding: 10px 8px; border: 1.5px solid {BRAND_BORDER};
+      border-radius: 8px; background: {BRAND_CREAM_SOFT};
+      font-size: 13px; font-weight: 600; color: {BRAND_PRIMARY};
       cursor: pointer; text-align: center;
       transition: border-color 0.2s, background 0.2s, color 0.2s;
       user-select: none;
     }}
-    .gender-btn:hover {{ border-color: #283593; background: #f0f2ff; color: #1a237e; }}
+    .gender-btn:hover {{ border-color: {BRAND_PRIMARY}; background: {BRAND_CREAM}; color: {BRAND_TEXT}; }}
     .gender-btn.selected {{
-      border-color: #1a237e; background: #e8eaf6; color: #1a237e;
+      border-color: {BRAND_PRIMARY}; background: {BRAND_PRIMARY}; color: #fff;
     }}
 
     /* Buttons */
     .btn {{
       width: 100%; padding: 14px;
-      background: linear-gradient(135deg, #1a237e, #283593);
+      background: {BRAND_PRIMARY};
       color: #fff; border: none; border-radius: 8px;
       font-size: 15px; font-weight: 700; cursor: pointer;
-      margin-top: 6px; transition: opacity 0.2s, transform 0.1s;
+      margin-top: 6px; transition: background 0.2s, transform 0.1s;
       letter-spacing: 0.2px;
     }}
-    .btn:hover   {{ opacity: 0.92; transform: translateY(-1px); }}
+    .btn:hover   {{ background: {BRAND_PRIMARY_DARK}; transform: translateY(-1px); }}
     .btn:active  {{ transform: translateY(0); }}
     .btn:disabled {{ opacity: 0.50; cursor: not-allowed; transform: none; }}
 
@@ -367,8 +390,8 @@ async def accept_member_invitation_form(request: Request, token: str):
       display: none;
     }}
     #msg.success {{
-      background: #e8eaf6; color: #1a237e;
-      border-left: 4px solid #283593; display: block;
+      background: {BRAND_CREAM}; color: {BRAND_TEXT};
+      border-left: 4px solid {BRAND_PRIMARY}; display: block;
     }}
     #msg.error {{
       background: #ffebee; color: #c62828;
@@ -376,26 +399,24 @@ async def accept_member_invitation_form(request: Request, token: str):
     }}
 
     /* ── Success / Done screen ── */
-    .success-icon {{
-      font-size: 56px; text-align: center;
-      margin-bottom: 18px; animation: pop 0.4s ease;
-    }}
-    @keyframes pop {{
-      0%   {{ transform: scale(0.5); opacity: 0; }}
-      80%  {{ transform: scale(1.15); }}
-      100% {{ transform: scale(1); opacity: 1; }}
+    .success-badge {{
+      width: 56px; height: 56px; border-radius: 50%;
+      background: {BRAND_CREAM}; color: {BRAND_PRIMARY};
+      display: flex; align-items: center; justify-content: center;
+      font-size: 26px; font-weight: 700; margin: 0 auto 18px;
+      border: 2px solid {BRAND_BORDER};
     }}
 
     .welcome-msg {{
-      font-size: 15px; color: #555; line-height: 1.7;
-      text-align: center; margin-bottom: 28px;
+      font-size: 15px; color: #4f433c; line-height: 1.7;
+      text-align: center; margin-bottom: 26px;
     }}
-    .welcome-msg strong {{ color: #1a237e; }}
+    .welcome-msg strong {{ color: {BRAND_PRIMARY}; }}
 
     /* App store buttons */
     .store-btns {{
       display: flex; gap: 12px; justify-content: center;
-      flex-wrap: wrap; margin-bottom: 28px;
+      flex-wrap: wrap; margin-bottom: 26px;
     }}
     .store-btn {{
       display: inline-flex; align-items: center; gap: 11px;
@@ -417,29 +438,42 @@ async def accept_member_invitation_form(request: Request, token: str):
     /* QR code */
     .qr-section {{ text-align: center; padding-top: 4px; }}
     .qr-label {{
-      font-size: 12px; color: #999; margin-bottom: 12px;
+      font-size: 12px; color: {BRAND_MUTED}; margin-bottom: 12px;
       text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;
     }}
     .qr-section img {{
-      border: 2px solid #e8eaf6; border-radius: 12px;
+      border: 2px solid {BRAND_BORDER}; border-radius: 12px;
       padding: 6px; background: #fff;
     }}
     .qr-note {{
-      font-size: 11px; color: #bbb; margin-top: 10px; line-height: 1.4;
+      font-size: 11px; color: {BRAND_MUTED}; margin-top: 10px; line-height: 1.4;
     }}
 
     /* Divider */
     .divider {{
-      border: none; border-top: 1px solid #eee;
+      border: none; border-top: 1px solid {BRAND_BORDER};
       margin: 24px 0;
     }}
+
+    /* Studio Footer */
+    .card-footer {{
+      background: {BRAND_CREAM_SOFT};
+      border-top: 1px solid {BRAND_BORDER};
+      padding: 16px 24px;
+      text-align: center;
+      font-size: 12px;
+      color: {BRAND_MUTED};
+      line-height: 1.6;
+    }}
+    .card-footer strong {{ color: {BRAND_PRIMARY}; }}
+    .card-footer a {{ color: {BRAND_PRIMARY}; text-decoration: none; font-weight: 600; }}
   </style>
 </head>
 <body>
   <div class="card">
     <div class="card-header">
-      <h1>{settings.APP_NAME}</h1>
-      <p>Complete your account setup</p>
+      <img src="{logo_url}" alt="{STUDIO_NAME}" class="logo"/>
+      <p>Member Account Setup</p>
     </div>
 
     <div class="card-body">
@@ -447,36 +481,36 @@ async def accept_member_invitation_form(request: Request, token: str):
       <!-- ── STEP 1: Account Setup ── -->
       <div class="step active" id="step1">
         <h2>Set Up Your Account</h2>
-        <p class="subtitle">Enter your details to create your {settings.APP_NAME} account.</p>
+        <p class="subtitle">Enter your details to create your {STUDIO_NAME} account.</p>
 
         <div class="form-group">
-          <label>Full Name <span style="color:#e53935">*</span></label>
+          <label>Full Name <span style="color:#c62828">*</span></label>
           <input id="name" type="text" placeholder="e.g. Jane Doe" autocomplete="name" required/>
         </div>
         <div class="form-group">
-          <label>Phone Number <span style="color:#aaa;font-weight:400;text-transform:none;">(optional)</span></label>
-          <input id="phone" type="tel" placeholder="+974 XX XXX XXXX" autocomplete="tel"/>
+          <label>Phone Number <span style="color:#c62828">*</span></label>
+          <input id="phone" type="tel" placeholder="+974 XX XXX XXXX" autocomplete="tel" required/>
         </div>
         <div class="form-group">
-          <label>Gender <span style="color:#aaa;font-weight:400;text-transform:none;">(optional)</span></label>
+          <label>Gender <span style="color:#c62828">*</span></label>
           <div class="gender-group" id="genderGroup">
-            <div class="gender-btn" data-value="Male"   onclick="selectGender(this)">♂ Male</div>
-            <div class="gender-btn" data-value="Female" onclick="selectGender(this)">♀ Female</div>
+            <div class="gender-btn" data-value="Male"   onclick="selectGender(this)">Male</div>
+            <div class="gender-btn" data-value="Female" onclick="selectGender(this)">Female</div>
           </div>
         </div>
         <div class="form-group">
-          <label>Password <span style="color:#e53935">*</span></label>
+          <label>Password <span style="color:#c62828">*</span></label>
           <input id="password" type="password" placeholder="Min. 8 characters"
                  minlength="8" autocomplete="new-password" required/>
         </div>
         <div class="form-group">
-          <label>Confirm Password <span style="color:#e53935">*</span></label>
+          <label>Confirm Password <span style="color:#c62828">*</span></label>
           <input id="confirmPassword" type="password" placeholder="Re-enter your password"
                  autocomplete="new-password" required/>
         </div>
 
         <button class="btn" id="submitBtn" onclick="submitForm()">
-          Join {settings.APP_NAME} →
+          Join {STUDIO_NAME} &rarr;
         </button>
 
         <div id="msg"></div>
@@ -484,10 +518,10 @@ async def accept_member_invitation_form(request: Request, token: str):
 
       <!-- ── DONE: Success screen ── -->
       <div class="step" id="stepDone">
-        <div class="success-icon">🎉</div>
+        <div class="success-badge">&#10003;</div>
 
         <p class="welcome-msg" id="welcomeText">
-          Thank you for joining <strong>{settings.APP_NAME}</strong>!
+          Thank you for joining <strong>{STUDIO_NAME}</strong>!
           Download our app to book a class, get your membership, and find out more about us.
         </p>
 
@@ -520,13 +554,18 @@ async def accept_member_invitation_form(request: Request, token: str):
 
         <!-- QR Code -->
         <div class="qr-section">
-          <p class="qr-label">📱 Scan to Download</p>
+          <p class="qr-label">Scan to Download</p>
           <img id="qrImg" src="{qr_api_url}" width="150" height="150"
-               alt="Scan to download {settings.APP_NAME}"/>
+               alt="Scan to download {STUDIO_NAME}"/>
           <p class="qr-note">Point your phone camera at the QR code to open the app store.</p>
         </div>
       </div>
 
+    </div>
+
+    <div class="card-footer">
+      <strong>{STUDIO_NAME}</strong> &bull; {STUDIO_ADDRESS}<br/>
+      <a href="{STUDIO_PHONE_URI}">{STUDIO_PHONE}</a>
     </div>
   </div>
 
@@ -573,6 +612,15 @@ async def accept_member_invitation_form(request: Request, token: str):
         document.getElementById('name').focus();
         return;
       }}
+      if (!phone) {{
+        showMsg('Phone number is required.', 'error');
+        document.getElementById('phone').focus();
+        return;
+      }}
+      if (!selectedGender) {{
+        showMsg('Please select your gender.', 'error');
+        return;
+      }}
       if (pass.length < 8) {{
         showMsg('Password must be at least 8 characters.', 'error');
         document.getElementById('password').focus();
@@ -596,8 +644,8 @@ async def accept_member_invitation_form(request: Request, token: str):
           body:    JSON.stringify({{
             inviteToken: TOKEN,
             name:        name,
-            phone:       phone || null,
-            gender:      selectedGender || null,
+            phone:       phone,
+            gender:      selectedGender,
             password:    pass,
           }})
         }});
@@ -610,14 +658,17 @@ async def accept_member_invitation_form(request: Request, token: str):
             data.androidAppUrl || ANDROID_URL
           );
         }} else {{
-          showMsg(data.detail || 'Something went wrong. Please try again.', 'error');
+          const errText = Array.isArray(data.detail)
+            ? data.detail.map(item => item.msg || '').filter(Boolean).join(' ')
+            : data.detail;
+          showMsg(errText || 'Something went wrong. Please try again.', 'error');
           btn.disabled    = false;
-          btn.textContent = 'Join {settings.APP_NAME} →';
+          btn.textContent = 'Join {STUDIO_NAME} →';
         }}
       }} catch (e) {{
         showMsg('Network error. Please check your connection and try again.', 'error');
         btn.disabled    = false;
-        btn.textContent = 'Join {settings.APP_NAME} →';
+        btn.textContent = 'Join {STUDIO_NAME} →';
       }}
     }}
 

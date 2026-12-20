@@ -13,9 +13,24 @@ from fastapi import HTTPException, status
 
 from app.db.db_client import prisma
 from app.core import security
+from app.core.branding import (
+    BRAND_BORDER,
+    BRAND_CREAM,
+    BRAND_CREAM_SOFT,
+    BRAND_MUTED,
+    BRAND_PRIMARY,
+    BRAND_TEXT,
+    STUDIO_ADDRESS,
+    STUDIO_NAME,
+    STUDIO_PHONE,
+    build_qr_url,
+    render_branded_email,
+    resolve_public_base_url,
+)
 from app.core.email import send_email
 from app.core.config import settings
 from app.core.notification_service import dispatch_push_notification
+from app.core.phone_utils import normalize_and_validate_phone
 from app.models.member_model import (
     MemberStats,
     MemberBrief,
@@ -56,121 +71,92 @@ def _send_member_invitation_email(
     base_url: str,
 ) -> bool:
     """
-    Send a member-invitation email.
-    The accept link directs the user to a form where they set up their account.
-    After completing their details they are directed to install the app.
+    Send an Inara-branded member-invitation email with plain-text fallback.
     """
-    subject = f"You're invited to join {settings.APP_NAME}"
+    subject = f"Invitation to join {STUDIO_NAME}"
+    safe_base_url = resolve_public_base_url(base_url)
 
     accept_url = (
-        f"{base_url.rstrip('/')}/api/v1/members/invitations/accept-form"
+        f"{safe_base_url}/api/v1/members/invitations/accept-form"
         f"?token={invite_token}"
     )
 
-    greeting = f"Hi {invitee_name}," if invitee_name else "Hi there,"
+    greeting = f"Dear {invitee_name}," if invitee_name else "Hello,"
 
-    html_content = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>You're invited to {settings.APP_NAME}</title>
-</head>
-<body style="margin:0;padding:0;background-color:#f4f4f7;
-             font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0"
-         style="background-color:#f4f4f7;padding:40px 0;">
-    <tr>
-      <td align="center">
-        <table width="600" cellpadding="0" cellspacing="0"
-               style="background-color:#ffffff;border-radius:8px;overflow:hidden;
-                      box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+    body_html = f"""
+      <p style="margin:0 0 12px;font-size:20px;font-weight:600;color:{BRAND_TEXT};">
+        {greeting}
+      </p>
+      <p style="margin:0 0 18px;font-size:15px;color:#4f433c;line-height:1.65;">
+        <strong style="color:{BRAND_PRIMARY};">{inviter_name}</strong> has invited you
+        to become a member of <strong>{STUDIO_NAME}</strong>.
+      </p>
 
-          <!-- HEADER -->
-          <tr>
-            <td style="background:linear-gradient(135deg,#1a237e,#283593);
-                       padding:40px 48px;text-align:center;">
-              <h1 style="margin:0;color:#ffffff;font-size:26px;font-weight:700;">
-                {settings.APP_NAME}
-              </h1>
-              <p style="margin:8px 0 0;color:#c5cae9;font-size:14px;">
-                Membership Invitation
-              </p>
-            </td>
-          </tr>
+      <p style="margin:0 0 22px;font-size:15px;color:#4f433c;line-height:1.65;">
+        Please complete your profile and set up your password using the button below:
+      </p>
 
-          <!-- BODY -->
-          <tr>
-            <td style="padding:40px 48px;">
-              <p style="margin:0 0 8px;font-size:22px;font-weight:600;color:#1a1a2e;">
-                {greeting} 👋
-              </p>
-              <p style="margin:0 0 24px;font-size:15px;color:#555;line-height:1.6;">
-                <strong style="color:#1a237e;">{inviter_name}</strong> has invited you
-                to become a member of <strong>{settings.APP_NAME}</strong>.
-              </p>
+      <!-- CTA -->
+      <table cellpadding="0" cellspacing="0" style="margin:24px 0;">
+        <tr>
+          <td style="border-radius:8px;background-color:{BRAND_PRIMARY};">
+            <a href="{accept_url}"
+               style="display:inline-block;padding:14px 34px;color:#ffffff;
+                      font-size:15px;font-weight:600;text-decoration:none;
+                      border-radius:8px;">
+              Accept Invitation &amp; Set Up Account &rarr;
+            </a>
+          </td>
+        </tr>
+      </table>
 
-              <p style="margin:0 0 16px;font-size:15px;color:#555;line-height:1.6;">
-                Click the button below to set up your account — it only takes a minute:
-              </p>
+      <hr style="border:none;border-top:1px solid {BRAND_BORDER};margin:26px 0;"/>
 
-              <!-- CTA -->
-              <table cellpadding="0" cellspacing="0" style="margin:24px 0;">
-                <tr>
-                  <td style="border-radius:6px;background-color:#1a237e;">
-                    <a href="{accept_url}"
-                       style="display:inline-block;padding:14px 36px;color:#ffffff;
-                              font-size:15px;font-weight:600;text-decoration:none;
-                              border-radius:6px;">
-                      Accept Invitation &amp; Get Started →
-                    </a>
-                  </td>
-                </tr>
-              </table>
+      <p style="margin:0 0 8px;font-size:13px;color:{BRAND_MUTED};">
+        If the button above does not work, copy and paste this link into your browser:
+      </p>
+      <p style="margin:0 0 22px;font-size:12px;color:{BRAND_PRIMARY};
+                word-break:break-all;background:{BRAND_CREAM_SOFT};padding:12px 16px;
+                border-radius:6px;border-left:3px solid {BRAND_PRIMARY};">
+        {accept_url}
+      </p>
 
-              <hr style="border:none;border-top:1px solid #eeeeee;margin:28px 0;"/>
+      <table cellpadding="0" cellspacing="0" width="100%">
+        <tr>
+          <td style="background:{BRAND_CREAM};border-left:4px solid {BRAND_PRIMARY};
+                     padding:12px 16px;border-radius:0 6px 6px 0;">
+            <p style="margin:0;font-size:13px;color:{BRAND_TEXT};">
+              <strong>Note:</strong> This invitation link is valid for 7 days.
+            </p>
+          </td>
+        </tr>
+      </table>
+    """
 
-              <p style="margin:0 0 8px;font-size:13px;color:#888;">
-                Or copy and paste this link into your browser:
-              </p>
-              <p style="margin:0 0 24px;font-size:12px;color:#1a237e;
-                        word-break:break-all;background:#e8eaf6;padding:12px 16px;
-                        border-radius:4px;border-left:3px solid #283593;">
-                {accept_url}
-              </p>
+    html_content = render_branded_email(
+        title=f"Invitation to join {STUDIO_NAME}",
+        subtitle="Member Invitation",
+        body_html=body_html,
+        footer_note="If you did not expect this invitation, you can safely ignore this email.",
+        base_url=safe_base_url,
+    )
 
-              <table cellpadding="0" cellspacing="0" width="100%">
-                <tr>
-                  <td style="background:#fff8e1;border-left:4px solid #fbc02d;
-                             padding:12px 16px;border-radius:0 4px 4px 0;">
-                    <p style="margin:0;font-size:13px;color:#5d4037;">
-                      ⏰ <strong>This invitation expires in 7 days.</strong>
-                    </p>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-
-          <!-- FOOTER -->
-          <tr>
-            <td style="background:#f9f9f9;padding:20px 48px;text-align:center;
-                       border-top:1px solid #eeeeee;">
-              <p style="margin:0;font-size:12px;color:#aaa;">
-                If you did not expect this invitation, you can safely ignore this email.
-              </p>
-            </td>
-          </tr>
-
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>"""
+    text_content = (
+        f"{greeting}\n\n"
+        f"{inviter_name} has invited you to become a member of {STUDIO_NAME}.\n\n"
+        f"Complete your account setup here:\n{accept_url}\n\n"
+        f"This invitation link is valid for 7 days.\n\n"
+        f"{STUDIO_NAME} | {STUDIO_ADDRESS} | {STUDIO_PHONE}\n"
+        f"If you did not expect this invitation, you can safely ignore this email."
+    )
 
     try:
-        send_email(email_to=email_to, subject=subject, html_content=html_content)
+        send_email(
+            email_to=email_to,
+            subject=subject,
+            html_content=html_content,
+            text_content=text_content,
+        )
         return True
     except Exception:
         return False
@@ -178,11 +164,7 @@ def _send_member_invitation_email(
 
 def build_store_qr_url(target_url: str, size: int = 180) -> str:
     """Build a URL-encoded QR image URL so query params like `&hl=en` are preserved."""
-    encoded = quote(target_url, safe="")
-    return (
-        f"https://api.qrserver.com/v1/create-qr-code/"
-        f"?size={size}x{size}&data={encoded}&color=1a237e&bgcolor=ffffff&margin=10"
-    )
+    return build_qr_url(target_url, size=size)
 
 
 def _send_member_welcome_notification_email(
@@ -190,151 +172,117 @@ def _send_member_welcome_notification_email(
     name: str,
 ) -> None:
     """
-    Sends a welcome email after the member successfully accepts the invitation
-    and completes their account setup.
-    Directs them to download the app to book classes and get a membership.
+    Sends an Inara-branded welcome email after the member accepts the invitation.
     """
-    subject = f"Welcome to {settings.APP_NAME}! Your account is ready 🎉"
+    subject = f"Welcome to {STUDIO_NAME} — Your account is ready"
 
     ios_url     = settings.IOS_APP_URL
     android_url = settings.ANDROID_APP_URL
+    qr_url      = build_store_qr_url(android_url, size=160)
 
-    # QR code pointing to the Android store (universal fallback for scanning)
-    qr_url = build_store_qr_url(android_url, size=160)
+    body_html = f"""
+      <p style="font-size:21px;font-weight:600;color:{BRAND_TEXT};margin:0 0 14px;">
+        Welcome to {STUDIO_NAME}, {name}!
+      </p>
+      <p style="font-size:15px;color:#4f433c;line-height:1.7;margin:0 0 18px;">
+        Your account has been created and is ready to use.
+        Download the <strong>{STUDIO_NAME}</strong> mobile app to book classes,
+        explore our memberships, and stay connected with our studio.
+      </p>
 
-    html_content = f"""<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="UTF-8"/></head>
-<body style="margin:0;padding:0;background:#f4f4f7;
-             font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0"
-         style="background:#f4f4f7;padding:40px 0;">
-    <tr>
-      <td align="center">
-        <table width="600" cellpadding="0" cellspacing="0"
-               style="background:#ffffff;border-radius:8px;overflow:hidden;
-                      box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+      <p style="font-size:15px;color:#4f433c;line-height:1.7;margin:0 0 8px;">
+        We look forward to welcoming you on the mat at {STUDIO_ADDRESS}.
+      </p>
 
-          <!-- HEADER -->
-          <tr>
-            <td style="background:linear-gradient(135deg,#1a237e,#283593);
-                       padding:40px 48px;text-align:center;">
-              <h1 style="margin:0;color:#fff;font-size:26px;font-weight:700;">
-                {settings.APP_NAME}
-              </h1>
-              <p style="margin:8px 0 0;color:#c5cae9;font-size:14px;">
-                Welcome aboard!
-              </p>
-            </td>
-          </tr>
+      <hr style="border:none;border-top:1px solid {BRAND_BORDER};margin:26px 0;"/>
 
-          <!-- BODY -->
-          <tr>
-            <td style="padding:40px 48px;">
-              <p style="font-size:22px;font-weight:600;color:#1a1a2e;margin:0 0 16px;">
-                🎉 Welcome to {settings.APP_NAME}, {name}!
-              </p>
-              <p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 20px;">
-                Your account has been created and you're all set to get started.
-                Download the <strong>{settings.APP_NAME}</strong> app to book a class,
-                explore our membership plans, and find out more about us.
-              </p>
+      <!-- APP STORE BUTTONS -->
+      <p style="font-size:14px;font-weight:600;color:{BRAND_PRIMARY};margin:0 0 16px;
+                text-align:center;">
+        Download the {STUDIO_NAME} App
+      </p>
+      <table cellpadding="0" cellspacing="0" width="100%">
+        <tr>
+          <td align="center">
+            <table cellpadding="0" cellspacing="0">
+              <tr>
+                <!-- iOS -->
+                <td style="padding-right:12px;">
+                  <a href="{ios_url}"
+                     style="display:inline-block;padding:10px 20px;min-width:155px;
+                            background:#000000;color:#ffffff;text-align:left;
+                            text-decoration:none;border-radius:8px;
+                            border:1.5px solid #333333;">
+                    <span style="display:block;font-size:10px;font-weight:500;
+                                 line-height:1.2;color:#e0e0e0;">
+                      Download on the
+                    </span>
+                    <span style="display:block;font-size:16px;font-weight:700;
+                                 line-height:1.2;color:#ffffff;">
+                      App Store
+                    </span>
+                  </a>
+                </td>
+                <!-- Android -->
+                <td>
+                  <a href="{android_url}"
+                     style="display:inline-block;padding:10px 20px;min-width:155px;
+                            background:#000000;color:#ffffff;text-align:left;
+                            text-decoration:none;border-radius:8px;
+                            border:1.5px solid #333333;">
+                    <span style="display:block;font-size:10px;font-weight:500;
+                                 line-height:1.2;color:#e0e0e0;text-transform:uppercase;">
+                      GET IT ON
+                    </span>
+                    <span style="display:block;font-size:16px;font-weight:700;
+                                 line-height:1.2;color:#ffffff;">
+                      Google Play
+                    </span>
+                  </a>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
 
-              <p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 8px;">
-                Thank you for joining <strong>{settings.APP_NAME}</strong>.
-                We can't wait to see you on the mat! 🧘
-              </p>
+      <!-- QR CODE -->
+      <table cellpadding="0" cellspacing="0" width="100%" style="margin-top:26px;">
+        <tr>
+          <td align="center">
+            <p style="font-size:13px;color:{BRAND_MUTED};margin:0 0 12px;">
+              Or scan this QR code with your phone camera:
+            </p>
+            <img src="{qr_url}" width="140" height="140"
+                 alt="Download {STUDIO_NAME}"
+                 style="border-radius:8px;border:2px solid {BRAND_BORDER};"/>
+          </td>
+        </tr>
+      </table>
+    """
 
-              <hr style="border:none;border-top:1px solid #eeeeee;margin:28px 0;"/>
+    html_content = render_branded_email(
+        title=f"Welcome to {STUDIO_NAME}",
+        subtitle="Welcome Aboard",
+        body_html=body_html,
+        footer_note=f"You are receiving this email because you accepted an invitation to join {STUDIO_NAME}.",
+    )
 
-              <!-- APP STORE BUTTONS -->
-              <p style="font-size:14px;font-weight:600;color:#1a1a2e;margin:0 0 16px;
-                        text-align:center;">
-                Download the App
-              </p>
-              <table cellpadding="0" cellspacing="0" width="100%">
-                <tr>
-                  <td align="center">
-                    <table cellpadding="0" cellspacing="0">
-                      <tr>
-                        <!-- iOS -->
-                        <td style="padding-right:12px;">
-                          <a href="{ios_url}"
-                             style="display:inline-block;padding:10px 20px;min-width:155px;
-                                    background:#000000;color:#ffffff;text-align:left;
-                                    text-decoration:none;border-radius:8px;
-                                    border:1.5px solid #333333;">
-                            <span style="display:block;font-size:10px;font-weight:500;
-                                         line-height:1.2;color:#e0e0e0;">
-                              Download on the
-                            </span>
-                            <span style="display:block;font-size:16px;font-weight:700;
-                                         line-height:1.2;color:#ffffff;">
-                              App Store
-                            </span>
-                          </a>
-                        </td>
-                        <!-- Android -->
-                        <td>
-                          <a href="{android_url}"
-                             style="display:inline-block;padding:10px 20px;min-width:155px;
-                                    background:#000000;color:#ffffff;text-align:left;
-                                    text-decoration:none;border-radius:8px;
-                                    border:1.5px solid #333333;">
-                            <span style="display:block;font-size:10px;font-weight:500;
-                                         line-height:1.2;color:#e0e0e0;text-transform:uppercase;">
-                              GET IT ON
-                            </span>
-                            <span style="display:block;font-size:16px;font-weight:700;
-                                         line-height:1.2;color:#ffffff;">
-                              Google Play
-                            </span>
-                          </a>
-                        </td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-
-              <!-- QR CODE -->
-              <table cellpadding="0" cellspacing="0" width="100%"
-                     style="margin-top:28px;">
-                <tr>
-                  <td align="center">
-                    <p style="font-size:13px;color:#888;margin:0 0 12px;">
-                      Or scan this QR code with your phone camera:
-                    </p>
-                    <img src="{qr_url}" width="140" height="140"
-                         alt="Download {settings.APP_NAME}"
-                         style="border-radius:8px;border:2px solid #e8eaf6;"/>
-                  </td>
-                </tr>
-              </table>
-
-            </td>
-          </tr>
-
-          <!-- FOOTER -->
-          <tr>
-            <td style="background:#f9f9f9;padding:20px 48px;text-align:center;
-                       border-top:1px solid #eeeeee;">
-              <p style="margin:0;font-size:12px;color:#aaa;">
-                You're receiving this email because you accepted an invitation to
-                join {settings.APP_NAME}.
-              </p>
-            </td>
-          </tr>
-
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>"""
+    text_content = (
+        f"Welcome to {STUDIO_NAME}, {name}!\n\n"
+        f"Your account has been created and is ready to use.\n\n"
+        f"Download on the App Store: {ios_url}\n"
+        f"Get it on Google Play: {android_url}\n\n"
+        f"{STUDIO_NAME} | {STUDIO_ADDRESS} | {STUDIO_PHONE}"
+    )
 
     try:
-        send_email(email_to=email_to, subject=subject, html_content=html_content)
+        send_email(
+            email_to=email_to,
+            subject=subject,
+            html_content=html_content,
+            text_content=text_content,
+        )
     except Exception:
         pass  # Non-fatal — account is already created
 
@@ -1335,19 +1283,35 @@ class MemberService:
                 detail="An account with this email already exists"
             )
 
+        try:
+            normalized_phone = normalize_and_validate_phone(data.phone)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            )
+
+        raw_gender = (data.gender or "").strip()
+        allowed_genders = {"male": "Male", "female": "Female", "prefer not to say": "Prefer not to say"}
+        normalized_gender = allowed_genders.get(raw_gender.lower())
+        if not normalized_gender:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please select a valid gender ('Male', 'Female', or 'Prefer not to say').",
+            )
+
         # Create or reactivate the user account — verified immediately (no OTP needed)
         password_hash = security.get_password_hash(data.password)
 
         user_data: Dict[str, Any] = {
             "passwordHash": password_hash,
-            "name":         data.name,
-            "phone":        data.phone,
+            "name":         data.name.strip(),
+            "phone":        normalized_phone,
+            "gender":       normalized_gender,
             "role":         UserRole.USER,
             "isActive":     True,
             "isVerified":   True,
         }
-        if data.gender:
-            user_data["gender"] = data.gender
 
         if existing_user:
             user = await prisma.user.update(

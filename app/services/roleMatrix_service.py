@@ -34,6 +34,19 @@ from app.models.roleMatrix_model import (
     ActionPermissionsResponse,
 )
 from prisma.enums import UserRole, InvitationStatus, VisibilityStatus
+from app.core.branding import (
+    BRAND_BORDER,
+    BRAND_CREAM,
+    BRAND_CREAM_SOFT,
+    BRAND_MUTED,
+    BRAND_PRIMARY,
+    BRAND_TEXT,
+    STUDIO_ADDRESS,
+    STUDIO_NAME,
+    STUDIO_PHONE,
+    render_branded_email,
+    resolve_public_base_url,
+)
 from app.core.email import send_email  # Import email function
 from app.core.config import settings
 
@@ -84,118 +97,75 @@ def _send_invitation_email(
     base_url: str,
 ) -> bool:
     """
-    Send invitation email to new team member.
-    base_url is passed from the router (request.base_url) so the link
-    resolves correctly in any environment — no config value needed.
-    _force_https() ensures the embedded link is always HTTPS regardless
-    of what the reverse-proxy reports as the scheme.
+    Send an Inara-branded invitation email to a new team member or Lead Instructor.
     """
-    subject = f"You're invited to join {settings.APP_NAME}"
+    subject = f"Team Invitation — Join {STUDIO_NAME}"
 
-    # Force HTTPS so the link in the email is always secure.
-    safe_base_url = _force_https(base_url.rstrip("/"))
-
-    # Points to the GET form endpoint on this same backend
+    safe_base_url = resolve_public_base_url(_force_https(base_url.rstrip("/")))
     accept_url = f"{safe_base_url}/api/v1/role-matrix/invitations/accept-form?token={invite_token}"
 
     role_label = _format_role_label(role)
 
-    html_content = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Invitation to join {settings.APP_NAME}</title>
-</head>
-<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:40px 0;">
-    <tr>
-      <td align="center">
-        <table width="600" cellpadding="0" cellspacing="0" style="background-color:#ffffff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+    body_html = f"""
+      <p style="margin:0 0 12px;font-size:20px;font-weight:600;color:{BRAND_TEXT};">
+        Hello,
+      </p>
+      <p style="margin:0 0 18px;font-size:15px;color:#4f433c;line-height:1.65;">
+        <strong style="color:{BRAND_PRIMARY};">{inviter_name}</strong> has invited you to join
+        <strong>{STUDIO_NAME}</strong> as a
+        <strong style="color:{BRAND_PRIMARY};">{role_label}</strong>.
+      </p>
 
-          <!-- HEADER -->
-          <tr>
-            <td style="background:linear-gradient(135deg,#2e7d32,#43a047);padding:40px 48px;text-align:center;">
-              <h1 style="margin:0;color:#ffffff;font-size:26px;font-weight:700;letter-spacing:-0.5px;">
-                {settings.APP_NAME}
-              </h1>
-              <p style="margin:8px 0 0;color:#c8e6c9;font-size:14px;">Team Invitation</p>
-            </td>
-          </tr>
+      <p style="margin:0 0 22px;font-size:15px;color:#4f433c;line-height:1.65;">
+        Please click the button below to accept your invitation and set up your portal account:
+      </p>
 
-          <!-- BODY -->
-          <tr>
-            <td style="padding:40px 48px;">
-              <p style="margin:0 0 8px;font-size:22px;font-weight:600;color:#1a1a2e;">Hi there 👋</p>
-              <p style="margin:0 0 24px;font-size:15px;color:#555;line-height:1.6;">
-                <strong style="color:#2e7d32;">{inviter_name}</strong> has invited you to join
-                <strong>{settings.APP_NAME}</strong> as a
-                <strong style="color:#2e7d32;">{role_label}</strong>.
-              </p>
+      <!-- CTA BUTTON -->
+      <table cellpadding="0" cellspacing="0" style="margin:24px 0;">
+        <tr>
+          <td style="border-radius:8px;background-color:{BRAND_PRIMARY};">
+            <a href="{accept_url}"
+               style="display:inline-block;padding:14px 34px;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;border-radius:8px;letter-spacing:0.2px;">
+              Accept Invitation &rarr;
+            </a>
+          </td>
+        </tr>
+      </table>
 
-              <p style="margin:0 0 16px;font-size:15px;color:#555;line-height:1.6;">
-                Click the button below to accept your invitation and set up your account:
-              </p>
+      <hr style="border:none;border-top:1px solid {BRAND_BORDER};margin:26px 0;" />
 
-              <!-- CTA BUTTON -->
-              <table cellpadding="0" cellspacing="0" style="margin:24px 0;">
-                <tr>
-                  <td style="border-radius:6px;background-color:#2e7d32;">
-                    <a href="{accept_url}"
-                       style="display:inline-block;padding:14px 36px;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;border-radius:6px;letter-spacing:0.3px;">
-                      Accept Invitation →
-                    </a>
-                  </td>
-                </tr>
-              </table>
+      <p style="margin:0 0 8px;font-size:13px;color:{BRAND_MUTED};">If the button above does not work, copy and paste this link into your browser:</p>
+      <p style="margin:0 0 22px;font-size:12px;color:{BRAND_PRIMARY};word-break:break-all;background:{BRAND_CREAM_SOFT};padding:12px 16px;border-radius:6px;border-left:3px solid {BRAND_PRIMARY};">
+        {accept_url}
+      </p>
 
-              <!-- DIVIDER -->
-              <hr style="border:none;border-top:1px solid #eeeeee;margin:28px 0;" />
+      <!-- EXPIRY NOTICE -->
+      <table cellpadding="0" cellspacing="0" width="100%">
+        <tr>
+          <td style="background:{BRAND_CREAM};border-left:4px solid {BRAND_PRIMARY};padding:12px 16px;border-radius:0 6px 6px 0;">
+            <p style="margin:0;font-size:13px;color:{BRAND_TEXT};">
+              <strong>Note:</strong> This invitation link is valid for 7 days.
+            </p>
+          </td>
+        </tr>
+      </table>
+    """
 
-              <p style="margin:0 0 8px;font-size:13px;color:#888;">Or copy and paste this link into your browser:</p>
-              <p style="margin:0 0 24px;font-size:12px;color:#2e7d32;word-break:break-all;background:#f1f8f1;padding:12px 16px;border-radius:4px;border-left:3px solid #43a047;">
-                {accept_url}
-              </p>
-
-              <!-- EXPIRY NOTICE -->
-              <table cellpadding="0" cellspacing="0" width="100%">
-                <tr>
-                  <td style="background:#fff8e1;border-left:4px solid #fbc02d;padding:12px 16px;border-radius:0 4px 4px 0;">
-                    <p style="margin:0;font-size:13px;color:#5d4037;">
-                      ⏰ <strong>This invitation will expire in 7 days.</strong>
-                      Please accept it before it expires.
-                    </p>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-
-          <!-- FOOTER -->
-          <tr>
-            <td style="background:#f9f9f9;padding:24px 48px;border-top:1px solid #eeeeee;text-align:center;">
-              <p style="margin:0 0 6px;font-size:12px;color:#aaa;">
-                If you didn't expect this invitation, you can safely ignore this email.
-              </p>
-              <p style="margin:0;font-size:12px;color:#aaa;">
-                &copy; {settings.APP_NAME}. All rights reserved.
-              </p>
-            </td>
-          </tr>
-
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>"""
+    html_content = render_branded_email(
+        title=f"Invitation to join {STUDIO_NAME}",
+        subtitle=f"{role_label} Portal Invitation",
+        body_html=body_html,
+        footer_note="If you did not expect this invitation, you can safely ignore this email.",
+        base_url=safe_base_url,
+    )
 
     text_content = (
-        f"Hello!\n\n"
-        f"{inviter_name} has invited you to join {settings.APP_NAME} as a {role_label}.\n\n"
+        f"Hello,\n\n"
+        f"{inviter_name} has invited you to join {STUDIO_NAME} as a {role_label}.\n\n"
         f"Accept your invitation here:\n{accept_url}\n\n"
-        f"This invitation expires in 7 days.\n\n"
-        f"If you didn't expect this, you can safely ignore this email."
+        f"This invitation link is valid for 7 days.\n\n"
+        f"{STUDIO_NAME} | {STUDIO_ADDRESS} | {STUDIO_PHONE}\n"
+        f"If you did not expect this invitation, you can safely ignore this email."
     )
 
     return send_email(email_to, subject, html_content, text_content)

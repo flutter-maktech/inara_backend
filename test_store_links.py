@@ -30,7 +30,7 @@ class TestStoreLinksAndQrEncoding(unittest.IsolatedAsyncioTestCase):
             size=180,
         )
         self.assertIn(
-            "data=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.inara.georgeapp%26hl%3Den&color=1a237e",
+            "data=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.inara.georgeapp%26hl%3Den&color=675146",
             qr,
         )
 

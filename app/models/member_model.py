@@ -353,22 +353,31 @@ class AcceptMemberInvitationRequest(BaseModel):
 
     Revised workflow (Invite → Accept → Complete Details → Done):
       - inviteToken  : secure token from the invitation email link
-      - name         : invitee's full name
-      - phone        : phone number (optional)
-      - gender       : "Male" | "Female" | "Prefer not to say" (optional)
+      - name         : invitee's full name (required)
+      - phone        : international phone number (required)
+      - gender       : "Male" | "Female" | "Prefer not to say" (required)
       - password     : chosen password (min 8 chars)
 
     NOTE: Membership selection has been intentionally removed from this flow.
     Members are directed to the app to discover and purchase a membership there.
     """
-    inviteToken: str
+    inviteToken: str = Field(..., min_length=1, description="Invitation token")
     name: str = Field(..., min_length=1, description="Full name")
-    phone: Optional[str] = None
-    gender: Optional[str] = Field(
-        None,
-        description="Gender: 'Male', 'Female', or 'Prefer not to say'",
+    phone: str = Field(..., min_length=1, description="Phone number (required)")
+    gender: str = Field(
+        ...,
+        min_length=1,
+        description="Gender: 'Male', 'Female', or 'Prefer not to say' (required)",
     )
     password: str = Field(..., min_length=8, description="Password (min 8 characters)")
+
+    @field_validator("name", "phone", "gender")
+    @classmethod
+    def validate_non_empty_strings(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("This field is required.")
+        return cleaned
 
 
 class AcceptMemberInvitationResponse(BaseModel):
