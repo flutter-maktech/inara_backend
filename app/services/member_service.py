@@ -13,6 +13,7 @@ from fastapi import HTTPException, status
 
 from app.db.db_client import prisma
 from app.core import security
+from app.core.account_deletion_service import purge_and_delete_user
 from app.core.branding import (
     BRAND_BORDER,
     BRAND_CREAM,
@@ -736,7 +737,7 @@ class MemberService:
                 detail="You cannot delete your own account"
             )
 
-        await prisma.user.delete(where={"id": member_id})
+        await purge_and_delete_user(member_id)
         return {"message": "Member account deleted successfully", "memberId": member_id}
 
     # ─────────────────────────────────────────

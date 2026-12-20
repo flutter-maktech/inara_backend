@@ -14,6 +14,7 @@ sys.path.insert(0, backend_dir)
 from app.core.email import send_email
 from app.main import app
 from app.services.member_service import (
+    MemberService,
     _send_member_invitation_email,
     _send_member_welcome_notification_email,
 )
@@ -216,6 +217,24 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
         user_create_data = prisma_mock.user.create.await_args.kwargs["data"]
         self.assertEqual(user_create_data["phone"], "+97455505301")
         self.assertEqual(user_create_data["gender"], "Female")
+
+    async def test_delete_member_purges_child_records_via_shared_service(self):
+        admin_caller = SimpleNamespace(id="admin_1", role="ADMIN")
+        target_member = SimpleNamespace(id="member_1", role="USER")
+
+        with patch("app.services.member_service.prisma") as prisma_mock, patch(
+            "app.services.member_service.purge_and_delete_user",
+            new_callable=AsyncMock,
+            return_value={"bookingsRemoved": 2},
+        ) as mock_purge:
+            prisma_mock.user = SimpleNamespace(
+                find_unique=AsyncMock(side_effect=[admin_caller, target_member])
+            )
+            res = await MemberService.delete_member("admin_1", "member_1")
+
+        mock_purge.assert_awaited_once_with("member_1")
+        self.assertEqual(res["memberId"], "member_1")
+        self.assertEqual(res["message"], "Member account deleted successfully")
 
 
 if __name__ == "__main__":
