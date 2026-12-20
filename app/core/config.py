@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     # ── Mobile deep-link redirect ─────────────────────
     APP_DEEP_LINK_SCHEME: str = "inara"
     APP_FALLBACK_URL: str = "https://inara-backend.maktechapp.cloud"
+    PUBLIC_API_BASE_URL: str = "https://api.inarayoga.com"
 
     # ── App Store links (used in invitation acceptance flow) ──────────
     IOS_APP_URL: str = "https://apps.apple.com/app/inara-yoga/id6759218108"

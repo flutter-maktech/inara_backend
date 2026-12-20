@@ -48,6 +48,20 @@ from app.models.roleMatrix_model import (
 )
 from app.services.roleMatrix_service import RoleMatrixService
 from app.api.v1.dependencies import get_current_active_user
+from app.core.branding import (
+    BRAND_BORDER,
+    BRAND_CREAM,
+    BRAND_CREAM_SOFT,
+    BRAND_MUTED,
+    BRAND_PRIMARY,
+    BRAND_PRIMARY_DARK,
+    BRAND_TEXT,
+    STUDIO_ADDRESS,
+    STUDIO_NAME,
+    STUDIO_PHONE,
+    STUDIO_PHONE_URI,
+    get_logo_url,
+)
 from app.core.config import settings
 
 router = APIRouter()
@@ -181,13 +195,14 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
     """
     base_url   = _force_https(str(request.base_url).rstrip("/"))
     accept_api = f"{base_url}/api/v1/role-matrix/invitations/accept"
+    logo_url   = get_logo_url(base_url)
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Accept Invitation — {settings.APP_NAME}</title>
+  <title>Accept Invitation — {STUDIO_NAME}</title>
   <style>
     *, *::before, *::after {{ box-sizing: border-box; margin: 0; padding: 0; }}
     body {{
@@ -195,79 +210,91 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
       display: flex;
       align-items: center;
       justify-content: center;
-      background: linear-gradient(135deg, #e8f5e9 0%, #f4f4f7 100%);
+      background: linear-gradient(135deg, {BRAND_CREAM} 0%, {BRAND_CREAM_SOFT} 100%);
       font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
       padding: 24px;
+      color: {BRAND_TEXT};
     }}
     .card {{
       background: #fff;
-      border-radius: 12px;
-      box-shadow: 0 4px 24px rgba(0,0,0,0.10);
+      border-radius: 16px;
+      border: 1px solid {BRAND_BORDER};
+      box-shadow: 0 8px 32px rgba(103,81,70,0.12);
       width: 100%;
       max-width: 440px;
       overflow: hidden;
     }}
     .card-header {{
-      background: linear-gradient(135deg, #2e7d32, #43a047);
-      padding: 32px 40px 24px;
+      background: {BRAND_CREAM_SOFT};
+      padding: 30px 36px 22px;
       text-align: center;
+      border-bottom: 2px solid {BRAND_CREAM};
     }}
-    .card-header h1 {{
-      color: #fff;
-      font-size: 22px;
-      font-weight: 700;
-      letter-spacing: -0.3px;
+    .card-header img.logo {{
+      width: 108px;
+      height: auto;
+      display: block;
+      margin: 0 auto 12px;
     }}
     .card-header p {{
-      color: #c8e6c9;
-      font-size: 13px;
-      margin-top: 6px;
+      color: {BRAND_PRIMARY};
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
     }}
-    .card-body {{ padding: 32px 40px 36px; }}
+    .card-body {{ padding: 32px 36px 28px; }}
     .card-body h2 {{
-      font-size: 18px;
-      color: #1a1a2e;
+      font-size: 19px;
+      color: {BRAND_TEXT};
       margin-bottom: 6px;
     }}
     .card-body .subtitle {{
       font-size: 13px;
-      color: #888;
-      margin-bottom: 24px;
+      color: {BRAND_MUTED};
+      margin-bottom: 22px;
     }}
     .form-group {{ margin-bottom: 18px; }}
     label {{
       display: block;
-      font-size: 13px;
-      font-weight: 600;
-      color: #444;
+      font-size: 12px;
+      font-weight: 700;
+      color: {BRAND_PRIMARY};
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
       margin-bottom: 6px;
     }}
     input {{
       width: 100%;
-      padding: 11px 14px;
-      border: 1.5px solid #ddd;
-      border-radius: 6px;
+      padding: 12px 14px;
+      border: 1.5px solid {BRAND_BORDER};
+      border-radius: 8px;
       font-size: 14px;
-      color: #222;
-      transition: border-color 0.2s;
+      color: {BRAND_TEXT};
+      background: {BRAND_CREAM_SOFT};
+      transition: border-color 0.2s, box-shadow 0.2s;
       outline: none;
     }}
-    input:focus {{ border-color: #43a047; }}
+    input:focus {{
+      border-color: {BRAND_PRIMARY};
+      box-shadow: 0 0 0 3px rgba(103,81,70,0.12);
+      background: #fff;
+    }}
     button[type="submit"] {{
       width: 100%;
       padding: 13px;
-      background: linear-gradient(135deg, #2e7d32, #43a047);
+      background: {BRAND_PRIMARY};
       color: #fff;
       border: none;
-      border-radius: 6px;
+      border-radius: 8px;
       font-size: 15px;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
       margin-top: 8px;
       letter-spacing: 0.3px;
-      transition: opacity 0.2s;
+      transition: background 0.2s;
     }}
-    button[type="submit"]:hover {{ opacity: 0.9; }}
+    button[type="submit"]:hover {{ background: {BRAND_PRIMARY_DARK}; }}
     button[type="submit"]:disabled {{ opacity: 0.6; cursor: not-allowed; }}
 
     /* ── inline error banner ── */
@@ -275,7 +302,7 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
       display: none;
       margin-top: 16px;
       padding: 12px 16px;
-      border-radius: 6px;
+      border-radius: 8px;
       font-size: 13px;
       line-height: 1.5;
       background: #ffebee;
@@ -291,56 +318,76 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
       padding: 8px 0 4px;
     }}
     #successScreen .check-icon {{
-      font-size: 56px;
-      line-height: 1;
-      margin-bottom: 16px;
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: {BRAND_CREAM};
+      color: {BRAND_PRIMARY};
+      border: 2px solid {BRAND_BORDER};
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      font-weight: 700;
+      margin: 0 auto 16px;
     }}
     #successScreen h3 {{
       font-size: 20px;
       font-weight: 700;
-      color: #1a1a2e;
+      color: {BRAND_TEXT};
       margin-bottom: 8px;
     }}
     #successScreen p {{
       font-size: 14px;
-      color: #666;
+      color: #4f433c;
       line-height: 1.6;
-      margin-bottom: 28px;
+      margin-bottom: 24px;
     }}
     .login-btn {{
       display: inline-block;
       width: 100%;
       padding: 13px;
-      background: linear-gradient(135deg, #2e7d32, #43a047);
+      background: {BRAND_PRIMARY};
       color: #fff;
       border: none;
-      border-radius: 6px;
+      border-radius: 8px;
       font-size: 15px;
       font-weight: 600;
       text-decoration: none;
       letter-spacing: 0.3px;
-      transition: opacity 0.2s;
+      transition: background 0.2s;
       cursor: pointer;
     }}
-    .login-btn:hover {{ opacity: 0.9; }}
+    .login-btn:hover {{ background: {BRAND_PRIMARY_DARK}; }}
+    .card-footer {{
+      background: {BRAND_CREAM_SOFT};
+      border-top: 1px solid {BRAND_BORDER};
+      padding: 16px 24px;
+      text-align: center;
+      font-size: 12px;
+      color: {BRAND_MUTED};
+      line-height: 1.6;
+    }}
+    .card-footer strong {{ color: {BRAND_PRIMARY}; }}
+    .card-footer a {{ color: {BRAND_PRIMARY}; text-decoration: none; font-weight: 600; }}
   </style>
 </head>
 <body>
   <div class="card">
     <div class="card-header">
-      <h1>{settings.APP_NAME}</h1>
-      <p>You've been invited to join the team</p>
+      <img src="{logo_url}" alt="{STUDIO_NAME}" class="logo"/>
+      <p>Team &amp; Instructor Invitation</p>
     </div>
     <div class="card-body">
 
       <!-- ── FORM ── -->
       <div id="formSection">
         <h2>Set Up Your Account</h2>
-        <p class="subtitle">Complete the details below to activate your account.</p>
+        <p class="subtitle">Complete the details below to activate your {STUDIO_NAME} portal account.</p>
 
         <form id="acceptForm" novalidate>
           <div class="form-group">
-            <label for="name">Full Name <span style="color:#e53935">*</span></label>
+            <label for="name">Full Name <span style="color:#c62828">*</span></label>
             <input type="text" id="name" placeholder="e.g. Jane Cooper" required />
           </div>
           <div class="form-group">
@@ -348,32 +395,36 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
             <input type="tel" id="phone" placeholder="+974 XX XXX XXXX" />
           </div>
           <div class="form-group">
-            <label for="password">Password <span style="color:#e53935">*</span></label>
+            <label for="password">Password <span style="color:#c62828">*</span></label>
             <input type="password" id="password" placeholder="Min 8 characters" minlength="8" required />
           </div>
           <div class="form-group">
-            <label for="confirmPassword">Confirm Password <span style="color:#e53935">*</span></label>
+            <label for="confirmPassword">Confirm Password <span style="color:#c62828">*</span></label>
             <input type="password" id="confirmPassword" placeholder="Re-enter your password" required />
           </div>
 
-          <button type="submit" id="submitBtn">Join Now →</button>
+          <button type="submit" id="submitBtn">Join {STUDIO_NAME} &rarr;</button>
           <div id="errorMsg"></div>
         </form>
       </div>
 
       <!-- ── SUCCESS SCREEN (shown after account is created) ── -->
       <div id="successScreen">
-        <div class="check-icon">🎉</div>
+        <div class="check-icon">&#10003;</div>
         <h3>You're all set!</h3>
         <p id="successText">
           Your account has been created successfully.<br/>
           Use your email and the password you just set to sign in.
         </p>
         <a href="{settings.DASHBOARD_LOGIN_URL}" class="login-btn">
-          Go to Login →
+          Go to Login &rarr;
         </a>
       </div>
 
+    </div>
+    <div class="card-footer">
+      <strong>{STUDIO_NAME}</strong> &bull; {STUDIO_ADDRESS}<br/>
+      <a href="{STUDIO_PHONE_URI}">{STUDIO_PHONE}</a>
     </div>
   </div>
 
@@ -443,13 +494,13 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
           errorEl.textContent = data.detail || "Something went wrong. Please try again.";
           errorEl.classList.add("visible");
           btn.disabled = false;
-          btn.textContent = "Join Now →";
+          btn.textContent = "Join {STUDIO_NAME} →";
         }}
       }} catch (err) {{
         errorEl.textContent = "Network error. Please check your connection and try again.";
         errorEl.classList.add("visible");
         btn.disabled = false;
-        btn.textContent = "Join Now →";
+        btn.textContent = "Join {STUDIO_NAME} →";
       }}
     }});
   </script>
