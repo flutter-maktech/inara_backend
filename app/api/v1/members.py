@@ -846,6 +846,7 @@ async def get_member_profile(
 
 @router.patch("/{member_id}", response_model=UpdateMemberResponse, status_code=status.HTTP_200_OK)
 async def update_member(
+    request: Request,
     member_id: str,
     name: Optional[str] = Form(default=None, description="Display name"),
     phone: Optional[str] = Form(default=None, description="Phone number"),
@@ -885,6 +886,14 @@ async def update_member(
 
     **Access:** Admin / Manager only
     """
+    form = await request.form()
+    clear_fields: set[str] = set()
+    if "bio" in form:
+        raw_bio = form.get("bio")
+        if isinstance(raw_bio, str) and not raw_bio.strip():
+            bio = None
+            clear_fields.add("bio")
+
     # Upload avatar to Cloudinary if a file was provided
     avatar_url: Optional[str] = None
     if avatar and avatar.filename:
@@ -903,7 +912,8 @@ async def update_member(
     return await MemberService.update_member(
         caller_id=current_user.id,
         member_id=member_id,
-        data=data
+        data=data,
+        clear_fields=clear_fields,
     )
 
 

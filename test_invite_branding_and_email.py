@@ -236,6 +236,58 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
         self.assertEqual(res["memberId"], "member_1")
         self.assertEqual(res["message"], "Member account deleted successfully")
 
+    async def test_member_brief_includes_bio_and_patch_can_clear_bio(self):
+        from app.api.v1.dependencies import get_current_active_user
+        from app.models.member_model import MemberBrief
+
+        brief = MemberBrief(
+            id="m1",
+            name="Test Member",
+            email="m1@example.com",
+            bio="Loves Vinyasa",
+            dateOfBirth="25-12",
+            joinedAt=datetime.now(timezone.utc),
+        )
+        self.assertEqual(brief.bio, "Loves Vinyasa")
+
+        caller = SimpleNamespace(id="admin_1", role="ADMIN")
+        target = SimpleNamespace(id="m1", role="USER")
+        updated = SimpleNamespace(
+            id="m1",
+            email="m1@example.com",
+            name="Test Member",
+            phone="+97455505301",
+            gender="Female",
+            avatar=None,
+            bio=None,
+            dateOfBirth="25-12",
+            createdAt=datetime.now(timezone.utc),
+        )
+
+        app.dependency_overrides[get_current_active_user] = lambda: caller
+        try:
+            with patch("app.services.member_service.prisma") as prisma_mock:
+                prisma_mock.user = SimpleNamespace(
+                    find_unique=AsyncMock(side_effect=[caller, target]),
+                    update=AsyncMock(return_value=updated),
+                )
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app),
+                    base_url="https://api.inarayoga.com",
+                ) as client:
+                    res = await client.patch(
+                        "/api/v1/members/m1",
+                        files={"bio": (None, ""), "dateOfBirth": (None, "25-12")},
+                    )
+        finally:
+            app.dependency_overrides.pop(get_current_active_user, None)
+
+        self.assertEqual(res.status_code, 200)
+        update_payload = prisma_mock.user.update.await_args.kwargs["data"]
+        self.assertIsNone(update_payload["bio"])
+        self.assertEqual(update_payload["dateOfBirth"], "25-12")
+        self.assertEqual(res.json()["member"]["dateOfBirth"], "25-12")
+
 
 if __name__ == "__main__":
     unittest.main()
