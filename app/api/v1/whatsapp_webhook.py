@@ -12,6 +12,7 @@ Endpoints
 
 from __future__ import annotations
 
+from collections import deque
 import logging
 from typing import Any, Optional
 
@@ -20,10 +21,45 @@ from pydantic import BaseModel, Field
 
 from app.api.v1.dependencies import get_current_active_user
 from app.core.config import settings
-from app.core.notification_service import sanitize_phone_number, send_whatsapp_direct
+from app.core.notification_service import (
+    _whatsapp_ready,
+    _whatsapp_send,
+    sanitize_phone_number,
+    send_whatsapp_direct,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+_IGNORED_INBOUND_TYPES = frozenset({"reaction", "system", "unsupported", "request_welcome"})
+_RECENT_INBOUND_IDS: deque[str] = deque(maxlen=500)
+
+
+def _mark_and_check_duplicate_message(msg_id: Optional[str]) -> bool:
+    """Return True if this inbound WhatsApp message ID was already processed recently."""
+    if not msg_id:
+        return False
+    if msg_id in _RECENT_INBOUND_IDS:
+        return True
+    _RECENT_INBOUND_IDS.append(msg_id)
+    return False
+
+
+async def _send_auto_reply(sender: str, business_number: str) -> None:
+    """Send the no-reply notice once to inbound WhatsApp senders."""
+    clean_sender = sanitize_phone_number(sender)
+    if not clean_sender or (business_number and clean_sender == business_number):
+        return
+
+    reply_text = (getattr(settings, "WHATSAPP_AUTO_REPLY_MESSAGE", "") or "").strip()
+    if not reply_text or not _whatsapp_ready():
+        return
+
+    try:
+        await _whatsapp_send(phone=clean_sender, message=reply_text)
+        logger.info("Sent WhatsApp auto-reply to %s", clean_sender)
+    except Exception as exc:
+        logger.warning("Failed to send WhatsApp auto-reply to %s: %s", clean_sender, exc)
 
 
 class WhatsAppTestSendRequest(BaseModel):
@@ -113,11 +149,21 @@ async def receive_webhook(request: Request):
                     )
 
             # 2. Inbound messages from users
+            metadata = value.get("metadata", {})
+            business_number = sanitize_phone_number(str(metadata.get("display_phone_number") or ""))
             messages = value.get("messages", [])
             for msg in messages:
-                sender = msg.get("from")
-                msg_type = msg.get("type")
+                sender = str(msg.get("from") or "").strip()
+                msg_type = str(msg.get("type") or "").strip().lower()
+                msg_id = msg.get("id")
                 logger.info("Inbound WhatsApp message received from %s (type: %s)", sender, msg_type)
+
+                if not sender or msg_type in _IGNORED_INBOUND_TYPES:
+                    continue
+                if _mark_and_check_duplicate_message(msg_id):
+                    continue
+
+                await _send_auto_reply(sender, business_number)
 
     return {"status": "ok"}
 
