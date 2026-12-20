@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import AsyncMock, patch
 import httpx
 
 backend_dir = os.path.dirname(os.path.abspath(__file__))
@@ -139,6 +140,145 @@ class TestWhatsAppIntegration(unittest.IsolatedAsyncioTestCase):
             ]
         }
         resp = await self.client.post("/api/v1/whatsapp/webhook", json=payload)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": "ok"})
+
+    async def test_webhook_inbound_message_sends_auto_reply_once(self):
+        from app.api.v1.whatsapp_webhook import _RECENT_INBOUND_IDS
+        _RECENT_INBOUND_IDS.clear()
+
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "id": "2022478045055062",
+                    "changes": [
+                        {
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "metadata": {
+                                    "display_phone_number": "97452013171",
+                                    "phone_number_id": "1255902564273221",
+                                },
+                                "messages": [
+                                    {
+                                        "from": "97455501234",
+                                        "id": "wamid.inbound.unique.001",
+                                        "timestamp": "1710000001",
+                                        "text": {"body": "Hi, I want to reschedule"},
+                                        "type": "text",
+                                    }
+                                ],
+                            },
+                            "field": "messages",
+                        }
+                    ],
+                }
+            ],
+        }
+
+        with patch("app.api.v1.whatsapp_webhook._whatsapp_ready", return_value=True), patch(
+            "app.api.v1.whatsapp_webhook._whatsapp_send", new_callable=AsyncMock
+        ) as mock_send:
+            resp1 = await self.client.post("/api/v1/whatsapp/webhook", json=payload)
+            resp2 = await self.client.post("/api/v1/whatsapp/webhook", json=payload)
+
+        self.assertEqual(resp1.status_code, 200)
+        self.assertEqual(resp2.status_code, 200)
+        mock_send.assert_awaited_once_with(
+            phone="97455501234",
+            message=(
+                "Thank you for your message. This number sends notifications only. "
+                "Please message us at +974 5550 5301, or tap here: wa.me/97455505301"
+            ),
+        )
+
+    async def test_webhook_ignores_reaction_and_studio_echo(self):
+        from app.api.v1.whatsapp_webhook import _RECENT_INBOUND_IDS
+        _RECENT_INBOUND_IDS.clear()
+
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "id": "2022478045055062",
+                    "changes": [
+                        {
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "metadata": {
+                                    "display_phone_number": "97452013171",
+                                    "phone_number_id": "1255902564273221",
+                                },
+                                "messages": [
+                                    {
+                                        "from": "97455501234",
+                                        "id": "wamid.reaction.001",
+                                        "type": "reaction",
+                                    },
+                                    {
+                                        "from": "97452013171",
+                                        "id": "wamid.echo.001",
+                                        "type": "text",
+                                        "text": {"body": "echo"},
+                                    },
+                                ],
+                            },
+                            "field": "messages",
+                        }
+                    ],
+                }
+            ],
+        }
+
+        with patch("app.api.v1.whatsapp_webhook._whatsapp_ready", return_value=True), patch(
+            "app.api.v1.whatsapp_webhook._whatsapp_send", new_callable=AsyncMock
+        ) as mock_send:
+            resp = await self.client.post("/api/v1/whatsapp/webhook", json=payload)
+
+        self.assertEqual(resp.status_code, 200)
+        mock_send.assert_not_awaited()
+
+    async def test_webhook_returns_200_even_if_auto_reply_fails(self):
+        from app.api.v1.whatsapp_webhook import _RECENT_INBOUND_IDS
+        _RECENT_INBOUND_IDS.clear()
+
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "id": "2022478045055062",
+                    "changes": [
+                        {
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "metadata": {
+                                    "display_phone_number": "97452013171",
+                                    "phone_number_id": "1255902564273221",
+                                },
+                                "messages": [
+                                    {
+                                        "from": "97455501234",
+                                        "id": "wamid.fail.001",
+                                        "type": "text",
+                                        "text": {"body": "Hello"},
+                                    }
+                                ],
+                            },
+                            "field": "messages",
+                        }
+                    ],
+                }
+            ],
+        }
+
+        with patch("app.api.v1.whatsapp_webhook._whatsapp_ready", return_value=True), patch(
+            "app.api.v1.whatsapp_webhook._whatsapp_send",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("Meta API down"),
+        ):
+            resp = await self.client.post("/api/v1/whatsapp/webhook", json=payload)
+
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"status": "ok"})
 

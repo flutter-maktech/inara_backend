@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = "inara_waba_verify_2026"
     WHATSAPP_DEFAULT_TEMPLATE_NAME: str = "inara_yoga_utility"
     WHATSAPP_DEFAULT_TEMPLATE_LANG: str = "en"
+    WHATSAPP_AUTO_REPLY_MESSAGE: str = (
+        "Thank you for your message. This number sends notifications only. "
+        "Please message us at +974 5550 5301, or tap here: wa.me/97455505301"
+    )
 
     # ── Firebase Cloud Messaging (Push Notifications) ─
     FIREBASE_CREDENTIALS_PATH: Optional[str] = None
