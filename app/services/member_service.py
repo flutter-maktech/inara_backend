@@ -357,6 +357,7 @@ class MemberService:
             avatar=user.avatar,
             gender=user.gender,
             phone=user.phone,
+            bio=getattr(user, "bio", None),
             dateOfBirth=getattr(user, "dateOfBirth", None),
             joinedAt=user.createdAt,
             lastBookingAt=last_booking_at,
@@ -666,7 +667,8 @@ class MemberService:
     async def update_member(
         caller_id: str,
         member_id: str,
-        data: UpdateMemberRequest
+        data: UpdateMemberRequest,
+        clear_fields: Optional[set[str]] = None,
     ) -> UpdateMemberResponse:
         """Edit a member's profile. Only changed fields are written to DB."""
         await MemberService._require_admin_or_manager(caller_id)
@@ -679,6 +681,8 @@ class MemberService:
             )
 
         update_data = data.model_dump(exclude_unset=True, exclude_none=True)
+        for field in (clear_fields or set()):
+            update_data[field] = None
         if not update_data:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

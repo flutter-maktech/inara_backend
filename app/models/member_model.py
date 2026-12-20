@@ -66,6 +66,7 @@ class MemberBrief(BaseModel):
     avatar: Optional[str] = None
     gender: Optional[str] = None
     phone: Optional[str] = None
+    bio: Optional[str] = None
     # Day and month of birth only — year intentionally excluded for privacy.
     # Format: "DD-MM" e.g. "25-12" for 25th December. None if not provided.
     dateOfBirth: Optional[str] = None
