@@ -118,6 +118,28 @@ WEBSITE_ALLOWED_PATH_PATTERNS: List[str] = [
     rf"^{_P}/memberships/catalogue/?$",
     rf"^{_P}/packages/catalogue/?$",
     rf"^{_P}/store/products/?$",
+    # Public studio content & official contact endpoints
+    rf"^{_P}/faq/?$",
+    rf"^{_P}/about-us/?$",
+    rf"^{_P}/about-us/whatsapp/?$",
+    rf"^{_P}/about-us/call/?$",
+    rf"^{_P}/news/?$",
+    rf"^{_P}/news/[^/]+/?$",
+    rf"^{_P}/terms-conditions/?$",
+    rf"^{_P}/privacy-policy/?$",
+]
+
+# Public studio content & official studio contact endpoints contain no member or
+# instructor PII; exempting them keeps studio email/phone & rich-text links intact.
+WEBSITE_PUBLIC_CONTENT_PATH_PATTERNS: List[str] = [
+    rf"^{_P}/faq/?$",
+    rf"^{_P}/about-us/?$",
+    rf"^{_P}/about-us/whatsapp/?$",
+    rf"^{_P}/about-us/call/?$",
+    rf"^{_P}/news/?$",
+    rf"^{_P}/news/[^/]+/?$",
+    rf"^{_P}/terms-conditions/?$",
+    rf"^{_P}/privacy-policy/?$",
 ]
 
 # Extra JSON keys stripped from website responses, on top of the personal-data
@@ -187,6 +209,7 @@ class KeyProfile:
     allowed_ips_setting: str              # name of the Settings attribute (comma-separated; empty = any IP)
     extra_redact_keys: FrozenSet[str] = frozenset()
     force_redaction: bool = False         # redact even if SERVICE_KEY_REDACT_PERSONAL_DATA is switched off
+    skip_redaction_paths: Tuple[Pattern[str], ...] = ()
 
     @property
     def rate_limit_per_minute(self) -> int:
@@ -214,6 +237,7 @@ PROFILE_WEBSITE = KeyProfile(
     allowed_ips_setting="SERVICE_KEY_WEBSITE_ALLOWED_IPS",
     extra_redact_keys=WEBSITE_EXTRA_REDACT_KEYS,
     force_redaction=True,                 # a public-facing key must never receive contact data
+    skip_redaction_paths=tuple(re.compile(p) for p in WEBSITE_PUBLIC_CONTENT_PATH_PATTERNS),
 )
 
 PROFILES_BY_NAME: Dict[str, KeyProfile] = {p.name: p for p in (PROFILE_REPORTING, PROFILE_WEBSITE)}
@@ -224,6 +248,13 @@ ALL_SERVICE_KEY_OTP_TYPES: List[str] = list(PROFILES_BY_OTP_TYPE)
 def is_path_allowed(path: str, profile: KeyProfile = PROFILE_REPORTING) -> bool:
     # fullmatch: the whole path must match (a trailing "\n" can never slip past "$").
     return any(p.fullmatch(path or "") for p in profile.allowed_paths)
+
+
+def should_redact_response(path: str, profile: KeyProfile = PROFILE_REPORTING) -> bool:
+    """Return True when response JSON should undergo personal-data redaction."""
+    if any(p.fullmatch(path or "") for p in profile.skip_redaction_paths):
+        return False
+    return settings.SERVICE_KEY_REDACT_PERSONAL_DATA or profile.force_redaction
 
 
 def is_ip_allowed(client_ip: Optional[str], profile: KeyProfile = PROFILE_REPORTING) -> bool:
