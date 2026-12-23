@@ -24,6 +24,7 @@ from app.models.instructor_model import (
 from prisma.enums import UserRole, InstructorType, ClassStatus, CourseStatus
 from app.core.permissions import is_owner_or_allowed as _is_owner_or_allowed, Resource as _Resource
 from app.core.account_deletion_service import purge_and_delete_user
+from app.core.user_lookup import find_user_by_email_ci
 
 
 def _now_utc() -> datetime:
@@ -317,30 +318,38 @@ class InstructorService:
             )
 
         clean_email = str(data.email).strip().lower() if data.email else None
+        inactive_user = None
         if clean_email:
-            existing = await prisma.user.find_unique(where={"email": clean_email})
-            if existing:
+            active_user, inactive_user = await find_user_by_email_ci(prisma, clean_email)
+            if active_user:
+                active_role = str(getattr(active_user, "role", "USER") or "USER").lower()
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Email already in use by another account",
+                    detail=f"Email already in use by another active {active_role} account",
                 )
 
-        user = await prisma.user.create(
-            data={
-                "name": clean_name,
-                "email": clean_email,
-                "passwordHash": None,
-                "phone": data.phone.strip() if data.phone else None,
-                "speciality": data.speciality.strip() if data.speciality else None,
-                "bio": data.bio.strip() if data.bio else None,
-                "avatar": data.avatar,
-                "address": data.backgroundImage,
-                "role": UserRole.INSTRUCTOR,
-                "instructorType": InstructorType.DROP_IN,
-                "isActive": True,
-                "isVerified": False,
-            }
-        )
+        drop_in_data = {
+            "name": clean_name,
+            "email": clean_email,
+            "passwordHash": None,
+            "phone": data.phone.strip() if data.phone else None,
+            "speciality": data.speciality.strip() if data.speciality else None,
+            "bio": data.bio.strip() if data.bio else None,
+            "avatar": data.avatar,
+            "address": data.backgroundImage,
+            "role": UserRole.INSTRUCTOR,
+            "instructorType": InstructorType.DROP_IN,
+            "isActive": True,
+            "isVerified": False,
+        }
+
+        if inactive_user:
+            user = await prisma.user.update(
+                where={"id": inactive_user.id},
+                data=drop_in_data,
+            )
+        else:
+            user = await prisma.user.create(data=drop_in_data)
 
         return await InstructorService.get_instructor_profile(user.id)
 

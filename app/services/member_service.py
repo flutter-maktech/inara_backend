@@ -30,8 +30,10 @@ from app.core.branding import (
 )
 from app.core.email import send_email
 from app.core.config import settings
+from app.core.dob_utils import validate_dob
 from app.core.notification_service import dispatch_push_notification
 from app.core.phone_utils import normalize_and_validate_phone
+from app.core.user_lookup import find_user_by_email_ci
 from app.models.member_model import (
     MemberStats,
     MemberBrief,
@@ -89,8 +91,7 @@ def _send_member_invitation_email(
         {greeting}
       </p>
       <p style="margin:0 0 18px;font-size:15px;color:#4f433c;line-height:1.65;">
-        <strong style="color:{BRAND_PRIMARY};">{inviter_name}</strong> has invited you
-        to become a member of <strong>{STUDIO_NAME}</strong>.
+        You are invited to become a member of <strong>{STUDIO_NAME}</strong>.
       </p>
 
       <p style="margin:0 0 22px;font-size:15px;color:#4f433c;line-height:1.65;">
@@ -144,7 +145,7 @@ def _send_member_invitation_email(
 
     text_content = (
         f"{greeting}\n\n"
-        f"{inviter_name} has invited you to become a member of {STUDIO_NAME}.\n\n"
+        f"You are invited to become a member of {STUDIO_NAME}.\n\n"
         f"Complete your account setup here:\n{accept_url}\n\n"
         f"This invitation link is valid for 7 days.\n\n"
         f"{STUDIO_NAME} | {STUDIO_ADDRESS} | {STUDIO_PHONE}\n"
@@ -1042,9 +1043,11 @@ class MemberService:
         """
         await MemberService._require_admin_or_manager(caller_id)
 
-        # Block re-inviting an existing active user
-        existing_user = await prisma.user.find_unique(where={"email": data.email})
-        if existing_user and existing_user.isActive:
+        clean_email = str(data.email).strip().lower()
+
+        # Block re-inviting an existing active user (case-insensitive)
+        active_user, _ = await find_user_by_email_ci(prisma, clean_email)
+        if active_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="A user with this email already exists"
@@ -1052,10 +1055,21 @@ class MemberService:
 
         # Cancel any older PENDING invitation for the same email
         # so there is never more than one active invitation per address
-        old_invite = await prisma.memberinvitation.find_first(
-            where={"email": data.email, "status": InvitationStatus.PENDING}
-        )
-        if old_invite:
+        find_pending = getattr(prisma.memberinvitation, "find_many", None)
+        if callable(find_pending):
+            old_invites = await find_pending(
+                where={
+                    "email": {"equals": clean_email, "mode": "insensitive"},
+                    "status": InvitationStatus.PENDING,
+                }
+            )
+        else:
+            single_old = await prisma.memberinvitation.find_first(
+                where={"email": clean_email, "status": InvitationStatus.PENDING}
+            )
+            old_invites = [single_old] if single_old else []
+
+        for old_invite in old_invites:
             await prisma.memberinvitation.update(
                 where={"id": old_invite.id},
                 data={"status": InvitationStatus.CANCELLED}
@@ -1069,7 +1083,7 @@ class MemberService:
 
         invitation = await prisma.memberinvitation.create(
             data={
-                "email":       data.email,
+                "email":       clean_email,
                 "name":        data.name,
                 "inviteToken": invite_token,
                 "status":      InvitationStatus.PENDING,
@@ -1079,7 +1093,7 @@ class MemberService:
         )
 
         _send_member_invitation_email(
-            email_to=data.email,
+            email_to=clean_email,
             invite_token=invite_token,
             inviter_name=inviter_name,
             invitee_name=data.name,
@@ -1278,11 +1292,11 @@ class MemberService:
                 detail="Invitation has expired. Please ask the admin to resend it."
             )
 
-        # Guard: no duplicate accounts for active users
-        existing_user = await prisma.user.find_unique(
-            where={"email": invitation.email}
-        )
-        if existing_user and existing_user.isActive:
+        clean_email = str(invitation.email).strip().lower()
+
+        # Guard: no duplicate accounts for active users (case-insensitive)
+        active_user, existing_user = await find_user_by_email_ci(prisma, clean_email)
+        if active_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="An account with this email already exists"
@@ -1290,6 +1304,16 @@ class MemberService:
 
         try:
             normalized_phone = normalize_and_validate_phone(data.phone)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            )
+
+        try:
+            validated_dob = validate_dob(
+                data.dateOfBirth, require_year=True, min_age_years=18
+            )
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1309,10 +1333,12 @@ class MemberService:
         password_hash = security.get_password_hash(data.password)
 
         user_data: Dict[str, Any] = {
+            "email":        clean_email,
             "passwordHash": password_hash,
             "name":         data.name.strip(),
             "phone":        normalized_phone,
             "gender":       normalized_gender,
+            "dateOfBirth":  validated_dob,
             "role":         UserRole.USER,
             "isActive":     True,
             "isVerified":   True,
@@ -1324,7 +1350,6 @@ class MemberService:
                 data=user_data
             )
         else:
-            user_data["email"] = invitation.email
             user = await prisma.user.create(data=user_data)
 
         # Mark invitation as accepted

@@ -7,6 +7,7 @@ Pydantic schemas for authentication endpoints.
 import re
 from pydantic import BaseModel, EmailStr, field_validator
 from typing import Optional
+from app.core.dob_utils import validate_dob
 from app.core.phone_utils import normalize_and_validate_phone
 
 
@@ -50,24 +51,14 @@ class RegisterRequest(BaseModel):
     name: Optional[str] = None
     phone: Optional[str] = None
     gender: Optional[str] = None
-    # Day and month of birth only — year intentionally excluded for privacy.
-    # Format: "DD-MM" e.g. "25-12" for 25th December.
+    # Format: "DD-MM-YYYY" (e.g. "25-12-1995") or legacy "DD-MM".
     dateOfBirth: Optional[str] = None
 
     @field_validator("dateOfBirth")
     @classmethod
     def validate_date_of_birth(cls, v: Optional[str]) -> Optional[str]:
-        """Validate that dateOfBirth is in DD-MM format with realistic values."""
-        if v is None:
-            return v
-        if not re.fullmatch(r"\d{2}-\d{2}", v):
-            raise ValueError("dateOfBirth must be in DD-MM format, e.g. '25-12'")
-        day, month = int(v[:2]), int(v[3:])
-        if not (1 <= month <= 12):
-            raise ValueError("Month must be between 01 and 12")
-        if not (1 <= day <= 31):
-            raise ValueError("Day must be between 01 and 31")
-        return v
+        """Validate dateOfBirth in DD-MM-YYYY or DD-MM format."""
+        return validate_dob(v, require_year=False)
 
     @field_validator("phone")
     @classmethod

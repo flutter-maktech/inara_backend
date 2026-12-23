@@ -4,27 +4,19 @@ app/models/member_model.py
 Pydantic schemas for the Members section.
 """
 
-import re
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Literal, Optional, List
 from datetime import datetime
 
+from app.core.dob_utils import validate_dob
+
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Shared DOB validator (DD-MM, year intentionally omitted for privacy)
+# Shared DOB validator (DD-MM-YYYY or legacy DD-MM)
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _validate_dob(v: Optional[str]) -> Optional[str]:
-    if v is None:
-        return v
-    if not re.fullmatch(r"\d{2}-\d{2}", v):
-        raise ValueError("dateOfBirth must be in DD-MM format, e.g. '25-12'")
-    day, month = int(v[:2]), int(v[3:])
-    if not (1 <= month <= 12):
-        raise ValueError("Month must be between 01 and 12")
-    if not (1 <= day <= 31):
-        raise ValueError("Day must be between 01 and 31")
-    return v
+    return validate_dob(v, require_year=False)
 
 
 # ============================================
@@ -370,6 +362,11 @@ class AcceptMemberInvitationRequest(BaseModel):
         min_length=1,
         description="Gender: 'Male', 'Female', or 'Prefer not to say' (required)",
     )
+    dateOfBirth: str = Field(
+        ...,
+        min_length=1,
+        description="Full date of birth in DD-MM-YYYY format (18+ required)",
+    )
     password: str = Field(..., min_length=8, description="Password (min 8 characters)")
 
     @field_validator("name", "phone", "gender")
@@ -379,6 +376,13 @@ class AcceptMemberInvitationRequest(BaseModel):
         if not cleaned:
             raise ValueError("This field is required.")
         return cleaned
+
+    @field_validator("dateOfBirth")
+    @classmethod
+    def validate_adult_dob(cls, v: str) -> str:
+        normalized = validate_dob(v, require_year=True, min_age_years=18)
+        assert normalized is not None
+        return normalized
 
 
 class AcceptMemberInvitationResponse(BaseModel):

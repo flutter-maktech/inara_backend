@@ -499,6 +499,11 @@ async def accept_member_invitation_form(request: Request, token: str):
           </div>
         </div>
         <div class="form-group">
+          <label>Date of Birth <span style="color:#c62828">*</span></label>
+          <input id="dateOfBirth" type="date" required/>
+          <p style="margin-top:6px;font-size:12px;color:{BRAND_MUTED};">You must be 18 or older to join.</p>
+        </div>
+        <div class="form-group">
           <label>Password <span style="color:#c62828">*</span></label>
           <input id="password" type="password" placeholder="Min. 8 characters"
                  minlength="8" autocomplete="new-password" required/>
@@ -590,6 +595,35 @@ async def accept_member_invitation_form(request: Request, token: str):
       selectedGender = btn.dataset.value;
     }}
 
+    (function setAdultDobMax() {{
+      const dobInput = document.getElementById('dateOfBirth');
+      if (!dobInput) return;
+      const t = new Date();
+      const maxDate = new Date(t.getFullYear() - 18, t.getMonth(), t.getDate());
+      dobInput.max = maxDate.toISOString().split('T')[0];
+    }})();
+
+    function isAdultIsoDate(iso) {{
+      const parts = (iso || '').split('-');
+      if (parts.length !== 3) return false;
+      const y = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10);
+      const d = parseInt(parts[2], 10);
+      if (!y || !m || !d) return false;
+      const today = new Date();
+      let age = today.getFullYear() - y;
+      const monthDiff = (today.getMonth() + 1) - m;
+      if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < d)) {{
+        age -= 1;
+      }}
+      return age >= 18 && y >= 1900;
+    }}
+
+    function formatIsoToDdMmYyyy(iso) {{
+      const [y, m, d] = iso.split('-');
+      return `${{d}}-${{m}}-${{y}}`;
+    }}
+
     function setDone(iosUrl, androidUrl) {{
       // Wire up the real app store URLs returned from the API
       document.getElementById('iosBtn').href     = iosUrl;
@@ -603,6 +637,7 @@ async def accept_member_invitation_form(request: Request, token: str):
     async function submitForm() {{
       const name    = document.getElementById('name').value.trim();
       const phone   = document.getElementById('phone').value.trim();
+      const dobIso  = document.getElementById('dateOfBirth').value.trim();
       const pass    = document.getElementById('password').value;
       const confirm = document.getElementById('confirmPassword').value;
 
@@ -619,6 +654,16 @@ async def accept_member_invitation_form(request: Request, token: str):
       }}
       if (!selectedGender) {{
         showMsg('Please select your gender.', 'error');
+        return;
+      }}
+      if (!dobIso) {{
+        showMsg('Date of birth is required.', 'error');
+        document.getElementById('dateOfBirth').focus();
+        return;
+      }}
+      if (!isAdultIsoDate(dobIso)) {{
+        showMsg('You must be at least 18 years old to register.', 'error');
+        document.getElementById('dateOfBirth').focus();
         return;
       }}
       if (pass.length < 8) {{
@@ -646,6 +691,7 @@ async def accept_member_invitation_form(request: Request, token: str):
             name:        name,
             phone:       phone,
             gender:      selectedGender,
+            dateOfBirth: formatIsoToDdMmYyyy(dobIso),
             password:    pass,
           }})
         }});

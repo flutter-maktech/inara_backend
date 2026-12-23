@@ -13,12 +13,15 @@ sys.path.insert(0, backend_dir)
 
 from app.core.email import send_email
 from app.main import app
+from app.models.instructor_model import DropInInstructorCreate
+from app.models.roleMatrix_model import AcceptInvitationRequest, InviteTeamMember, UserRoleEnum
+from app.services.instructor_service import InstructorService
 from app.services.member_service import (
     MemberService,
     _send_member_invitation_email,
     _send_member_welcome_notification_email,
 )
-from app.services.roleMatrix_service import _send_invitation_email
+from app.services.roleMatrix_service import RoleMatrixService, _send_invitation_email
 
 
 class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase):
@@ -120,9 +123,20 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
             self.assertIn("#675146", item["html"])
             self.assertNotIn("#1a237e", item["html"])
             self.assertNotIn("#2e7d32", item["html"])
+            self.assertNotIn("Iman", item["html"])
             self.assertTrue(item["text"])
             self.assertIn("Doha, The Pearl", item["text"])
             self.assertIn("+974 5550 5301", item["text"])
+            self.assertNotIn("Iman", item["text"])
+
+        # Verify updated invitation wording and grammar fix ("as an Instructor")
+        member_invite, _, team_invite = captured
+        self.assertIn("You are invited to become a member of", member_invite["html"])
+        self.assertIn("You are invited to become a member of", member_invite["text"])
+        self.assertIn("You are invited to join", team_invite["html"])
+        self.assertIn("as an", team_invite["html"])
+        self.assertNotIn("as a Instructor", team_invite["html"])
+        self.assertIn("as an Instructor", team_invite["text"])
 
     async def test_accept_forms_rebranded_and_member_requires_phone_gender(self):
         async with httpx.AsyncClient(
@@ -141,6 +155,8 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
         self.assertNotIn("(optional)", m_html)
         self.assertIn("Phone number is required.", m_html)
         self.assertIn("Please select your gender.", m_html)
+        self.assertIn('id="dateOfBirth"', m_html)
+        self.assertIn("You must be at least 18 years old", m_html)
 
         self.assertEqual(team_form.status_code, 200)
         t_html = team_form.text
@@ -149,6 +165,8 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
         self.assertIn("+974 5550 5301", t_html)
         self.assertIn("#675146", t_html)
         self.assertNotIn("#2e7d32", t_html)
+        self.assertIn('id="dateOfBirth"', t_html)
+        self.assertIn("You must be at least 18 years old", t_html)
 
     async def test_member_accept_api_enforces_phone_and_gender(self):
         async with httpx.AsyncClient(
@@ -186,9 +204,24 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
                     update=AsyncMock(),
                 )
                 prisma_mock.user = SimpleNamespace(
-                    find_unique=AsyncMock(return_value=None),
+                    find_many=AsyncMock(return_value=[]),
                     create=AsyncMock(return_value=created_user),
                 )
+
+                # Under 18 DOB rejected by schema validation
+                underage_year = datetime.now(timezone.utc).year - 16
+                res_underage = await client.post(
+                    "/api/v1/members/invitations/accept",
+                    json={
+                        "inviteToken": "tok_m",
+                        "name": "Jane Doe",
+                        "phone": "55505301",
+                        "gender": "Female",
+                        "dateOfBirth": f"15-05-{underage_year}",
+                        "password": "Password123!",
+                    },
+                )
+                self.assertEqual(res_underage.status_code, 422)
 
                 res_bad_phone = await client.post(
                     "/api/v1/members/invitations/accept",
@@ -197,6 +230,7 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
                         "name": "Jane Doe",
                         "phone": "12",
                         "gender": "Female",
+                        "dateOfBirth": "15-05-1995",
                         "password": "Password123!",
                     },
                 )
@@ -209,6 +243,7 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
                         "name": "Jane Doe",
                         "phone": "55505301",
                         "gender": "female",
+                        "dateOfBirth": "1995-05-15",
                         "password": "Password123!",
                     },
                 )
@@ -217,6 +252,7 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
         user_create_data = prisma_mock.user.create.await_args.kwargs["data"]
         self.assertEqual(user_create_data["phone"], "+97455505301")
         self.assertEqual(user_create_data["gender"], "Female")
+        self.assertEqual(user_create_data["dateOfBirth"], "15-05-1995")
 
     async def test_delete_member_purges_child_records_via_shared_service(self):
         admin_caller = SimpleNamespace(id="admin_1", role="ADMIN")
@@ -287,6 +323,107 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
         self.assertIsNone(update_payload["bio"])
         self.assertEqual(update_payload["dateOfBirth"], "25-12")
         self.assertEqual(res.json()["member"]["dateOfBirth"], "25-12")
+
+    async def test_reinvite_deleted_lead_instructor_case_insensitive_and_save_dob(self):
+        admin_user = SimpleNamespace(id="admin_1", role="ADMIN", name="Iman")
+        deleted_instructor = SimpleNamespace(
+            id="inst_deleted_1",
+            email="George.karatzas@gmail.com",
+            role="INSTRUCTOR",
+            isActive=False,
+        )
+        created_inv = SimpleNamespace(
+            id="inv_team_1",
+            email="george.karatzas@gmail.com",
+            role="INSTRUCTOR",
+            status="PENDING",
+            inviteToken="tok_lead_1",
+            invitedBy="admin_1",
+            expiresAt=datetime.now(timezone.utc) + timedelta(days=7),
+            acceptedAt=None,
+            createdAt=datetime.now(timezone.utc),
+        )
+        reactivated_user = SimpleNamespace(
+            id="inst_deleted_1",
+            email="george.karatzas@gmail.com",
+            role="INSTRUCTOR",
+            name="George Karatzas",
+        )
+
+        with patch("app.services.roleMatrix_service.prisma") as prisma_mock, patch(
+            "app.services.roleMatrix_service._send_invitation_email", return_value=True
+        ) as mock_mail:
+            prisma_mock.user = SimpleNamespace(
+                find_unique=AsyncMock(return_value=admin_user),
+                find_many=AsyncMock(return_value=[deleted_instructor]),
+                update=AsyncMock(return_value=reactivated_user),
+            )
+            prisma_mock.invitation = SimpleNamespace(
+                find_many=AsyncMock(return_value=[]),
+                create=AsyncMock(return_value=created_inv),
+                find_unique=AsyncMock(return_value=created_inv),
+                update=AsyncMock(),
+            )
+
+            invite_res = await RoleMatrixService.invite_team_member(
+                data=InviteTeamMember(
+                    email="george.karatzas@gmail.com",
+                    role=UserRoleEnum.INSTRUCTOR,
+                ),
+                invited_by_user_id="admin_1",
+                base_url="https://api.inarayoga.com",
+            )
+            self.assertEqual(invite_res.email, "george.karatzas@gmail.com")
+            mock_mail.assert_called_once()
+
+            accept_res = await RoleMatrixService.accept_invitation(
+                AcceptInvitationRequest(
+                    inviteToken="tok_lead_1",
+                    name="George Karatzas",
+                    phone="+97455505301",
+                    dateOfBirth="10-03-1990",
+                    password="Password123!",
+                )
+            )
+            self.assertEqual(accept_res["userId"], "inst_deleted_1")
+            update_data = prisma_mock.user.update.await_args.kwargs["data"]
+            self.assertEqual(update_data["dateOfBirth"], "10-03-1990")
+            self.assertEqual(update_data["instructorType"], "LEAD")
+            self.assertTrue(update_data["isActive"])
+
+    async def test_drop_in_instructor_reactivates_deleted_email(self):
+        admin_user = SimpleNamespace(id="admin_1", role="ADMIN")
+        deleted_user = SimpleNamespace(
+            id="dropin_old_1",
+            email="ImanElmahdi@icloud.com",
+            role="INSTRUCTOR",
+            isActive=False,
+        )
+        fake_profile = SimpleNamespace(id="dropin_old_1", name="Guest Teacher")
+
+        with patch("app.services.instructor_service.prisma") as prisma_mock, patch.object(
+            InstructorService, "get_instructor_profile", new_callable=AsyncMock, return_value=fake_profile
+        ):
+            prisma_mock.user = SimpleNamespace(
+                find_unique=AsyncMock(return_value=admin_user),
+                find_many=AsyncMock(return_value=[deleted_user]),
+                update=AsyncMock(return_value=SimpleNamespace(id="dropin_old_1")),
+                create=AsyncMock(),
+            )
+            res = await InstructorService.create_drop_in_instructor(
+                caller_id="admin_1",
+                data=DropInInstructorCreate(
+                    name="Guest Teacher",
+                    email="imanelmahdi@icloud.com",
+                ),
+            )
+
+        self.assertEqual(res.id, "dropin_old_1")
+        prisma_mock.user.create.assert_not_awaited()
+        reactivate_data = prisma_mock.user.update.await_args.kwargs["data"]
+        self.assertEqual(reactivate_data["email"], "imanelmahdi@icloud.com")
+        self.assertEqual(reactivate_data["instructorType"], "DROP_IN")
+        self.assertTrue(reactivate_data["isActive"])
 
 
 if __name__ == "__main__":
