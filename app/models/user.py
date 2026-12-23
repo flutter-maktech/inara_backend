@@ -4,24 +4,16 @@ app/models/user.py
 Pydantic schemas for user profile endpoints.
 """
 
-import re
 from pydantic import BaseModel, EmailStr, field_validator, model_validator
 from typing import Any, Optional
 from datetime import datetime
 
+from app.core.dob_utils import validate_dob
+
 
 def _validate_dob(v: Optional[str]) -> Optional[str]:
-    """Shared validator for the DD-MM date-of-birth field."""
-    if v is None:
-        return v
-    if not re.fullmatch(r"\d{2}-\d{2}", v):
-        raise ValueError("dateOfBirth must be in DD-MM format, e.g. '25-12'")
-    day, month = int(v[:2]), int(v[3:])
-    if not (1 <= month <= 12):
-        raise ValueError("Month must be between 01 and 12")
-    if not (1 <= day <= 31):
-        raise ValueError("Day must be between 01 and 31")
-    return v
+    """Shared validator for DD-MM-YYYY (or legacy DD-MM) date-of-birth values."""
+    return validate_dob(v, require_year=False)
 
 
 class UserBase(BaseModel):

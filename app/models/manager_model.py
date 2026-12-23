@@ -17,24 +17,16 @@ image" — this stays to the plain profile fields that actually exist and
 matter for a Manager account, keeping the surface simple.
 """
 
-import re
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 
+from app.core.dob_utils import validate_dob
+
 
 def _validate_dob(v: Optional[str]) -> Optional[str]:
-    """Shared DOB validator (DD-MM, year intentionally omitted for privacy)."""
-    if v is None:
-        return v
-    if not re.fullmatch(r"\d{2}-\d{2}", v):
-        raise ValueError("dateOfBirth must be in DD-MM format, e.g. '25-12'")
-    day, month = int(v[:2]), int(v[3:])
-    if not (1 <= month <= 12):
-        raise ValueError("Month must be between 01 and 12")
-    if not (1 <= day <= 31):
-        raise ValueError("Day must be between 01 and 31")
-    return v
+    """Shared DOB validator (DD-MM-YYYY or legacy DD-MM)."""
+    return validate_dob(v, require_year=False)
 
 
 # ============================================

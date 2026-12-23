@@ -33,7 +33,7 @@ from app.models.roleMatrix_model import (
     RoleActionPermissions,
     ActionPermissionsResponse,
 )
-from prisma.enums import UserRole, InvitationStatus, VisibilityStatus
+from prisma.enums import UserRole, InstructorType, InvitationStatus, VisibilityStatus
 from app.core.branding import (
     BRAND_BORDER,
     BRAND_CREAM,
@@ -47,8 +47,10 @@ from app.core.branding import (
     render_branded_email,
     resolve_public_base_url,
 )
+from app.core.dob_utils import validate_dob
 from app.core.email import send_email  # Import email function
 from app.core.config import settings
+from app.core.user_lookup import find_user_by_email_ci
 
 # Dashboard sign-in page — where new team members log in after accepting.
 # Sourced from settings.DASHBOARD_LOGIN_URL (.env) — see app/core/config.py.
@@ -89,6 +91,11 @@ def _force_https(url: str) -> str:
     return url
 
 
+def _role_article(role_label: str) -> str:
+    """Return 'an' before vowel-led roles like Instructor/Admin, else 'a'."""
+    return "an" if role_label and role_label[0].lower() in "aeiou" else "a"
+
+
 def _send_invitation_email(
     email_to: str,
     invite_token: str,
@@ -105,14 +112,14 @@ def _send_invitation_email(
     accept_url = f"{safe_base_url}/api/v1/role-matrix/invitations/accept-form?token={invite_token}"
 
     role_label = _format_role_label(role)
+    article = _role_article(role_label)
 
     body_html = f"""
       <p style="margin:0 0 12px;font-size:20px;font-weight:600;color:{BRAND_TEXT};">
         Hello,
       </p>
       <p style="margin:0 0 18px;font-size:15px;color:#4f433c;line-height:1.65;">
-        <strong style="color:{BRAND_PRIMARY};">{inviter_name}</strong> has invited you to join
-        <strong>{STUDIO_NAME}</strong> as a
+        You are invited to join <strong>{STUDIO_NAME}</strong> as {article}
         <strong style="color:{BRAND_PRIMARY};">{role_label}</strong>.
       </p>
 
@@ -161,7 +168,7 @@ def _send_invitation_email(
 
     text_content = (
         f"Hello,\n\n"
-        f"{inviter_name} has invited you to join {STUDIO_NAME} as a {role_label}.\n\n"
+        f"You are invited to join {STUDIO_NAME} as {article} {role_label}.\n\n"
         f"Accept your invitation here:\n{accept_url}\n\n"
         f"This invitation link is valid for 7 days.\n\n"
         f"{STUDIO_NAME} | {STUDIO_ADDRESS} | {STUDIO_PHONE}\n"
@@ -241,24 +248,30 @@ class RoleMatrixService:
                 detail="Can only invite ADMIN, MANAGER, or INSTRUCTOR roles"
             )
         
-        # Check if user already exists
-        existing_user = await prisma.user.find_unique(where={"email": data.email})
-        if existing_user:
-            if existing_user.isActive:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"An active user with email {data.email} already exists"
-                )
-            # If user exists but is inactive (e.g. deleted/deactivated instructor),
+        clean_email = str(data.email).strip().lower()
+
+        # Check if user already exists (case-insensitive)
+        active_user, _ = await find_user_by_email_ci(prisma, clean_email)
+        if active_user:
+            active_role = str(getattr(active_user, "role", "USER") or "USER").lower()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"An active {active_role} account with email {clean_email} already exists"
+            )
+            # If user exists only as inactive (e.g. deleted/deactivated instructor),
             # allow sending a re-invitation!
 
         # Cancel any previous PENDING invitations for this email so a fresh one can be sent
-        old_pending_invites = await prisma.invitation.find_many(
-            where={
-                "email": data.email,
-                "status": InvitationStatus.PENDING
-            }
-        )
+        find_invites = getattr(prisma.invitation, "find_many", None)
+        if callable(find_invites):
+            old_pending_invites = await find_invites(
+                where={
+                    "email": {"equals": clean_email, "mode": "insensitive"},
+                    "status": InvitationStatus.PENDING,
+                }
+            )
+        else:
+            old_pending_invites = []
         for old_inv in old_pending_invites:
             await prisma.invitation.update(
                 where={"id": old_inv.id},
@@ -271,7 +284,7 @@ class RoleMatrixService:
         # Create invitation (expires in 7 days)
         invitation = await prisma.invitation.create(
             data={
-                "email": data.email,
+                "email": clean_email,
                 "role": data.role,
                 "inviteToken": invite_token,
                 "invitedBy": invited_by_user_id,
@@ -287,7 +300,7 @@ class RoleMatrixService:
         # Actually send the invitation email!
         # ═══════════════════════════════════════════════════════════════
         email_sent = _send_invitation_email(
-            email_to=data.email,
+            email_to=clean_email,
             invite_token=invite_token,
             inviter_name=inviter.name if inviter else "Admin",
             role=_format_role_label(data.role),
@@ -466,41 +479,50 @@ class RoleMatrixService:
                 detail="Invitation has expired"
             )
         
-        # Check if user already exists
-        existing_user = await prisma.user.find_unique(where={"email": invitation.email})
+        try:
+            validated_dob = validate_dob(
+                data.dateOfBirth, require_year=True, min_age_years=18
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            )
+
+        clean_email = str(invitation.email).strip().lower()
+
+        # Check if user already exists (case-insensitive)
+        active_user, existing_user = await find_user_by_email_ci(prisma, clean_email)
         password_hash = _hash_password(data.password)
 
+        if active_user:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="An active user already exists with this email"
+            )
+
+        user_fields: Dict[str, Any] = {
+            "email": clean_email,
+            "passwordHash": password_hash,
+            "name": data.name.strip(),
+            "phone": data.phone.strip() if data.phone else None,
+            "dateOfBirth": validated_dob,
+            "role": invitation.role,
+            "isActive": True,
+            "isVerified": True,
+        }
+        if invitation.role == UserRole.INSTRUCTOR:
+            user_fields["instructorType"] = InstructorType.LEAD
+
         if existing_user:
-            if existing_user.isActive:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="An active user already exists with this email"
-                )
             # Reactivate previously deleted/inactive team member
             user = await prisma.user.update(
                 where={"id": existing_user.id},
-                data={
-                    "passwordHash": password_hash,
-                    "name": data.name,
-                    "phone": data.phone,
-                    "role": invitation.role,
-                    "isActive": True,
-                    "isVerified": True
-                }
+                data=user_fields,
             )
         else:
             # Create user account
-            user = await prisma.user.create(
-                data={
-                    "email": invitation.email,
-                    "passwordHash": password_hash,
-                    "name": data.name,
-                    "phone": data.phone,
-                    "role": invitation.role,
-                    "isActive": True,
-                    "isVerified": True  # Skip verification for invited users
-                }
-            )
+            user = await prisma.user.create(data=user_fields)
         
         # Mark invitation as accepted
         await prisma.invitation.update(

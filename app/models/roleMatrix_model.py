@@ -1,7 +1,9 @@
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 from enum import Enum
+
+from app.core.dob_utils import validate_dob
 
 
 # ============================================
@@ -67,8 +69,28 @@ class AcceptInvitationRequest(BaseModel):
     """Accept invitation and set password"""
     inviteToken: str
     password: str = Field(..., min_length=8, description="Password (min 8 characters)")
-    name: str
+    name: str = Field(..., min_length=1, description="Full name")
     phone: Optional[str] = None
+    dateOfBirth: str = Field(
+        ...,
+        min_length=1,
+        description="Full date of birth in DD-MM-YYYY format (18+ required)",
+    )
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("Full name is required.")
+        return cleaned
+
+    @field_validator("dateOfBirth")
+    @classmethod
+    def validate_adult_dob(cls, v: str) -> str:
+        normalized = validate_dob(v, require_year=True, min_age_years=18)
+        assert normalized is not None
+        return normalized
 
 
 # ============================================

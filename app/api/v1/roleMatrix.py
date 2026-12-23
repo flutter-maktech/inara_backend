@@ -395,6 +395,11 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
             <input type="tel" id="phone" placeholder="+974 XX XXX XXXX" />
           </div>
           <div class="form-group">
+            <label for="dateOfBirth">Date of Birth <span style="color:#c62828">*</span></label>
+            <input type="date" id="dateOfBirth" required />
+            <p style="margin-top:6px;font-size:12px;color:{BRAND_MUTED};">You must be 18 or older to join.</p>
+          </div>
+          <div class="form-group">
             <label for="password">Password <span style="color:#c62828">*</span></label>
             <input type="password" id="password" placeholder="Min 8 characters" minlength="8" required />
           </div>
@@ -432,11 +437,41 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
     const TOKEN   = "{token}";
     const API_URL = "{accept_api}";
 
+    (function setAdultDobMax() {{
+      const dobInput = document.getElementById("dateOfBirth");
+      if (!dobInput) return;
+      const t = new Date();
+      const maxDate = new Date(t.getFullYear() - 18, t.getMonth(), t.getDate());
+      dobInput.max = maxDate.toISOString().split("T")[0];
+    }})();
+
+    function isAdultIsoDate(iso) {{
+      const parts = (iso || "").split("-");
+      if (parts.length !== 3) return false;
+      const y = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10);
+      const d = parseInt(parts[2], 10);
+      if (!y || !m || !d) return false;
+      const today = new Date();
+      let age = today.getFullYear() - y;
+      const monthDiff = (today.getMonth() + 1) - m;
+      if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < d)) {{
+        age -= 1;
+      }}
+      return age >= 18 && y >= 1900;
+    }}
+
+    function formatIsoToDdMmYyyy(iso) {{
+      const [y, m, d] = iso.split("-");
+      return `${{d}}-${{m}}-${{y}}`;
+    }}
+
     document.getElementById("acceptForm").addEventListener("submit", async function(e) {{
       e.preventDefault();
 
       const name     = document.getElementById("name").value.trim();
       const phone    = document.getElementById("phone").value.trim();
+      const dobIso   = document.getElementById("dateOfBirth").value.trim();
       const password = document.getElementById("password").value;
       const confirm  = document.getElementById("confirmPassword").value;
       const errorEl  = document.getElementById("errorMsg");
@@ -449,6 +484,16 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
       // Client-side validation
       if (!name) {{
         errorEl.textContent = "Full name is required.";
+        errorEl.classList.add("visible");
+        return;
+      }}
+      if (!dobIso) {{
+        errorEl.textContent = "Date of birth is required.";
+        errorEl.classList.add("visible");
+        return;
+      }}
+      if (!isAdultIsoDate(dobIso)) {{
+        errorEl.textContent = "You must be at least 18 years old to register.";
         errorEl.classList.add("visible");
         return;
       }}
@@ -474,6 +519,7 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
             inviteToken: TOKEN,
             name:        name,
             phone:       phone || null,
+            dateOfBirth: formatIsoToDdMmYyyy(dobIso),
             password:    password
           }})
         }});
@@ -491,7 +537,10 @@ async def accept_invitation_form(request: Request, token: str = Query(...)):
           document.getElementById("formSection").style.display = "none";
           document.getElementById("successScreen").style.display = "block";
         }} else {{
-          errorEl.textContent = data.detail || "Something went wrong. Please try again.";
+          const errText = Array.isArray(data.detail)
+            ? data.detail.map(item => item.msg || "").filter(Boolean).join(" ")
+            : data.detail;
+          errorEl.textContent = errText || "Something went wrong. Please try again.";
           errorEl.classList.add("visible");
           btn.disabled = false;
           btn.textContent = "Join {STUDIO_NAME} →";
