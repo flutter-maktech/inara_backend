@@ -155,7 +155,9 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
         self.assertNotIn("(optional)", m_html)
         self.assertIn("Phone number is required.", m_html)
         self.assertIn("Please select your gender.", m_html)
-        self.assertIn('id="dateOfBirth"', m_html)
+        self.assertIn('id="dobDay"', m_html)
+        self.assertIn('id="dobMonth"', m_html)
+        self.assertIn('id="dobYear"', m_html)
         self.assertIn("You must be at least 18 years old", m_html)
 
         self.assertEqual(team_form.status_code, 200)
@@ -165,7 +167,9 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
         self.assertIn("+974 5550 5301", t_html)
         self.assertIn("#675146", t_html)
         self.assertNotIn("#2e7d32", t_html)
-        self.assertIn('id="dateOfBirth"', t_html)
+        self.assertIn('id="dobDay"', t_html)
+        self.assertIn('id="dobMonth"', t_html)
+        self.assertIn('id="dobYear"', t_html)
         self.assertIn("You must be at least 18 years old", t_html)
 
     async def test_member_accept_api_enforces_phone_and_gender(self):
