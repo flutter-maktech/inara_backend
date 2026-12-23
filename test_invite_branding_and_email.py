@@ -26,15 +26,16 @@ from app.services.roleMatrix_service import RoleMatrixService, _send_invitation_
 
 class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase):
     async def test_static_inara_logo_served(self):
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="https://api.inarayoga.com",
-        ) as client:
-            res = await client.get("/static/inara-logo.png")
+        for path in ("/static/inara-logo.png", "/static/apple-logo.png", "/static/google-play-logo.png"):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="https://api.inarayoga.com",
+            ) as client:
+                res = await client.get(path)
 
-        self.assertEqual(res.status_code, 200)
-        self.assertTrue(res.headers.get("content-type", "").startswith("image/png"))
-        self.assertGreater(len(res.content), 1000)
+            self.assertEqual(res.status_code, 200)
+            self.assertTrue(res.headers.get("content-type", "").startswith("image/png"))
+            self.assertGreater(len(res.content), 200)
 
     def test_send_email_includes_plain_text_and_deliverability_headers(self):
         sent_payloads = []
@@ -130,7 +131,9 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
             self.assertNotIn("Iman", item["text"])
 
         # Verify updated invitation wording and grammar fix ("as an Instructor")
-        member_invite, _, team_invite = captured
+        member_invite, welcome_mail, team_invite = captured
+        self.assertIn("/static/apple-logo.png", welcome_mail["html"])
+        self.assertIn("/static/google-play-logo.png", welcome_mail["html"])
         self.assertIn("You are invited to become a member of", member_invite["html"])
         self.assertIn("You are invited to become a member of", member_invite["text"])
         self.assertIn("You are invited to join", team_invite["html"])
