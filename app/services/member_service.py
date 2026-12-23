@@ -178,9 +178,12 @@ def _send_member_welcome_notification_email(
     """
     subject = f"Welcome to {STUDIO_NAME} — Your account is ready"
 
-    ios_url     = settings.IOS_APP_URL
-    android_url = settings.ANDROID_APP_URL
-    qr_url      = build_store_qr_url(android_url, size=160)
+    ios_url         = settings.IOS_APP_URL
+    android_url     = settings.ANDROID_APP_URL
+    qr_url          = build_store_qr_url(android_url, size=160)
+    public_base_url = resolve_public_base_url()
+    apple_icon_url  = f"{public_base_url}/static/apple-logo.png"
+    play_icon_url   = f"{public_base_url}/static/google-play-logo.png"
 
     body_html = f"""
       <p style="font-size:21px;font-weight:600;color:{BRAND_TEXT};margin:0 0 14px;">
@@ -211,35 +214,55 @@ def _send_member_welcome_notification_email(
                 <!-- iOS -->
                 <td style="padding-right:12px;">
                   <a href="{ios_url}"
-                     style="display:inline-block;padding:10px 20px;min-width:155px;
+                     style="display:inline-block;padding:10px 18px;min-width:170px;
                             background:#000000;color:#ffffff;text-align:left;
                             text-decoration:none;border-radius:8px;
                             border:1.5px solid #333333;">
-                    <span style="display:block;font-size:10px;font-weight:500;
-                                 line-height:1.2;color:#e0e0e0;">
-                      Download on the
-                    </span>
-                    <span style="display:block;font-size:16px;font-weight:700;
-                                 line-height:1.2;color:#ffffff;">
-                      App Store
-                    </span>
+                    <table cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td style="padding-right:10px;vertical-align:middle;">
+                          <img src="{apple_icon_url}" width="21" height="28" alt="Apple"
+                               style="display:block;border:0;"/>
+                        </td>
+                        <td style="vertical-align:middle;">
+                          <span style="display:block;font-size:10px;font-weight:500;
+                                       line-height:1.2;color:#e0e0e0;">
+                            Download on the
+                          </span>
+                          <span style="display:block;font-size:16px;font-weight:700;
+                                       line-height:1.2;color:#ffffff;">
+                            App Store
+                          </span>
+                        </td>
+                      </tr>
+                    </table>
                   </a>
                 </td>
                 <!-- Android -->
                 <td>
                   <a href="{android_url}"
-                     style="display:inline-block;padding:10px 20px;min-width:155px;
+                     style="display:inline-block;padding:10px 18px;min-width:170px;
                             background:#000000;color:#ffffff;text-align:left;
                             text-decoration:none;border-radius:8px;
                             border:1.5px solid #333333;">
-                    <span style="display:block;font-size:10px;font-weight:500;
-                                 line-height:1.2;color:#e0e0e0;text-transform:uppercase;">
-                      GET IT ON
-                    </span>
-                    <span style="display:block;font-size:16px;font-weight:700;
-                                 line-height:1.2;color:#ffffff;">
-                      Google Play
-                    </span>
+                    <table cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td style="padding-right:10px;vertical-align:middle;">
+                          <img src="{play_icon_url}" width="24" height="24" alt="Google Play"
+                               style="display:block;border:0;"/>
+                        </td>
+                        <td style="vertical-align:middle;">
+                          <span style="display:block;font-size:10px;font-weight:500;
+                                       line-height:1.2;color:#e0e0e0;text-transform:uppercase;">
+                            GET IT ON
+                          </span>
+                          <span style="display:block;font-size:16px;font-weight:700;
+                                       line-height:1.2;color:#ffffff;">
+                            Google Play
+                          </span>
+                        </td>
+                      </tr>
+                    </table>
                   </a>
                 </td>
               </tr>
