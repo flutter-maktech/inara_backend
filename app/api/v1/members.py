@@ -338,18 +338,20 @@ async def accept_member_invitation_form(request: Request, token: str):
     .form-group {{ margin-bottom: 18px; }}
     label {{ display: block; font-size: 12px; font-weight: 700; color: {BRAND_PRIMARY};
              text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px; }}
-    input {{
+    input, select {{
       width: 100%; padding: 12px 15px;
       border: 1.5px solid {BRAND_BORDER}; border-radius: 8px;
       font-size: 14px; color: {BRAND_TEXT};
       transition: border-color 0.2s, box-shadow 0.2s; outline: none;
       background: {BRAND_CREAM_SOFT};
     }}
-    input:focus {{
+    input:focus, select:focus {{
       border-color: {BRAND_PRIMARY};
       box-shadow: 0 0 0 3px rgba(103,81,70,0.12);
       background: #fff;
     }}
+    .dob-row {{ display: flex; gap: 10px; }}
+    .dob-row select {{ flex: 1; padding: 12px 10px; }}
     input::placeholder {{ color: #b5a79d; }}
 
     /* Gender selector */
@@ -500,7 +502,17 @@ async def accept_member_invitation_form(request: Request, token: str):
         </div>
         <div class="form-group">
           <label>Date of Birth <span style="color:#c62828">*</span></label>
-          <input id="dateOfBirth" type="date" required/>
+          <div class="dob-row" id="dateOfBirth">
+            <select id="dobDay" aria-label="Birth day" required>
+              <option value="">Day</option>
+            </select>
+            <select id="dobMonth" aria-label="Birth month" required>
+              <option value="">Month</option>
+            </select>
+            <select id="dobYear" aria-label="Birth year" required>
+              <option value="">Year</option>
+            </select>
+          </div>
           <p style="margin-top:6px;font-size:12px;color:{BRAND_MUTED};">You must be 18 or older to join.</p>
         </div>
         <div class="form-group">
@@ -595,33 +607,47 @@ async def accept_member_invitation_form(request: Request, token: str):
       selectedGender = btn.dataset.value;
     }}
 
-    (function setAdultDobMax() {{
-      const dobInput = document.getElementById('dateOfBirth');
-      if (!dobInput) return;
-      const t = new Date();
-      const maxDate = new Date(t.getFullYear() - 18, t.getMonth(), t.getDate());
-      dobInput.max = maxDate.toISOString().split('T')[0];
+    (function initDobSelects() {{
+      const daySel = document.getElementById('dobDay');
+      const monthSel = document.getElementById('dobMonth');
+      const yearSel = document.getElementById('dobYear');
+      if (!daySel || !monthSel || !yearSel) return;
+
+      for (let d = 1; d <= 31; d++) {{
+        const opt = document.createElement('option');
+        opt.value = String(d).padStart(2, '0');
+        opt.textContent = String(d).padStart(2, '0');
+        daySel.appendChild(opt);
+      }}
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      months.forEach((label, idx) => {{
+        const opt = document.createElement('option');
+        opt.value = String(idx + 1).padStart(2, '0');
+        opt.textContent = label;
+        monthSel.appendChild(opt);
+      }});
+      const maxYear = new Date().getFullYear() - 18;
+      for (let y = maxYear; y >= 1920; y--) {{
+        const opt = document.createElement('option');
+        opt.value = String(y);
+        opt.textContent = String(y);
+        yearSel.appendChild(opt);
+      }}
     }})();
 
-    function isAdultIsoDate(iso) {{
-      const parts = (iso || '').split('-');
-      if (parts.length !== 3) return false;
-      const y = parseInt(parts[0], 10);
-      const m = parseInt(parts[1], 10);
-      const d = parseInt(parts[2], 10);
-      if (!y || !m || !d) return false;
+    function validateDobParts(dd, mm, yyyy) {{
+      if (!dd || !mm || !yyyy) return {{ ok: false, msg: 'Date of birth is required.' }};
+      const d = parseInt(dd, 10), m = parseInt(mm, 10), y = parseInt(yyyy, 10);
+      const test = new Date(y, m - 1, d);
+      if (test.getFullYear() !== y || test.getMonth() !== m - 1 || test.getDate() !== d) {{
+        return {{ ok: false, msg: 'Please select a valid calendar date.' }};
+      }}
       const today = new Date();
       let age = today.getFullYear() - y;
       const monthDiff = (today.getMonth() + 1) - m;
-      if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < d)) {{
-        age -= 1;
-      }}
-      return age >= 18 && y >= 1900;
-    }}
-
-    function formatIsoToDdMmYyyy(iso) {{
-      const [y, m, d] = iso.split('-');
-      return `${{d}}-${{m}}-${{y}}`;
+      if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < d)) age -= 1;
+      if (age < 18) return {{ ok: false, msg: 'You must be at least 18 years old to register.' }};
+      return {{ ok: true, value: `${{dd}}-${{mm}}-${{yyyy}}` }};
     }}
 
     function setDone(iosUrl, androidUrl) {{
@@ -635,11 +661,13 @@ async def accept_member_invitation_form(request: Request, token: str):
     }}
 
     async function submitForm() {{
-      const name    = document.getElementById('name').value.trim();
-      const phone   = document.getElementById('phone').value.trim();
-      const dobIso  = document.getElementById('dateOfBirth').value.trim();
-      const pass    = document.getElementById('password').value;
-      const confirm = document.getElementById('confirmPassword').value;
+      const name     = document.getElementById('name').value.trim();
+      const phone    = document.getElementById('phone').value.trim();
+      const dobDay   = document.getElementById('dobDay').value;
+      const dobMonth = document.getElementById('dobMonth').value;
+      const dobYear  = document.getElementById('dobYear').value;
+      const pass     = document.getElementById('password').value;
+      const confirm  = document.getElementById('confirmPassword').value;
 
       // ── Client-side validation ──────────────────────────────────
       if (!name) {{
@@ -656,14 +684,10 @@ async def accept_member_invitation_form(request: Request, token: str):
         showMsg('Please select your gender.', 'error');
         return;
       }}
-      if (!dobIso) {{
-        showMsg('Date of birth is required.', 'error');
-        document.getElementById('dateOfBirth').focus();
-        return;
-      }}
-      if (!isAdultIsoDate(dobIso)) {{
-        showMsg('You must be at least 18 years old to register.', 'error');
-        document.getElementById('dateOfBirth').focus();
+      const dobCheck = validateDobParts(dobDay, dobMonth, dobYear);
+      if (!dobCheck.ok) {{
+        showMsg(dobCheck.msg, 'error');
+        document.getElementById(!dobDay ? 'dobDay' : (!dobMonth ? 'dobMonth' : 'dobYear')).focus();
         return;
       }}
       if (pass.length < 8) {{
@@ -691,7 +715,7 @@ async def accept_member_invitation_form(request: Request, token: str):
             name:        name,
             phone:       phone,
             gender:      selectedGender,
-            dateOfBirth: formatIsoToDdMmYyyy(dobIso),
+            dateOfBirth: dobCheck.value,
             password:    pass,
           }})
         }});
