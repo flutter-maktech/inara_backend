@@ -331,6 +331,43 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
         self.assertEqual(update_payload["dateOfBirth"], "25-12")
         self.assertEqual(res.json()["member"]["dateOfBirth"], "25-12")
 
+        # Full DD-MM-YYYY birth year is also accepted and returned intact
+        updated_with_year = SimpleNamespace(
+            id="m1",
+            email="m1@example.com",
+            name="Test Member",
+            phone="+97455505301",
+            gender="Female",
+            avatar=None,
+            bio="Keeps year",
+            dateOfBirth="25-12-1995",
+            createdAt=datetime.now(timezone.utc),
+        )
+        app.dependency_overrides[get_current_active_user] = lambda: caller
+        try:
+            with patch("app.services.member_service.prisma") as prisma_mock2:
+                prisma_mock2.user = SimpleNamespace(
+                    find_unique=AsyncMock(side_effect=[caller, target]),
+                    update=AsyncMock(return_value=updated_with_year),
+                )
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app),
+                    base_url="https://api.inarayoga.com",
+                ) as client:
+                    res_year = await client.patch(
+                        "/api/v1/members/m1",
+                        files={"dateOfBirth": (None, "25-12-1995")},
+                    )
+        finally:
+            app.dependency_overrides.pop(get_current_active_user, None)
+
+        self.assertEqual(res_year.status_code, 200)
+        self.assertEqual(
+            prisma_mock2.user.update.await_args.kwargs["data"]["dateOfBirth"],
+            "25-12-1995",
+        )
+        self.assertEqual(res_year.json()["member"]["dateOfBirth"], "25-12-1995")
+
     async def test_reinvite_deleted_lead_instructor_case_insensitive_and_save_dob(self):
         admin_user = SimpleNamespace(id="admin_1", role="ADMIN", name="Iman")
         deleted_instructor = SimpleNamespace(
