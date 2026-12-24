@@ -355,11 +355,21 @@ class MemberService:
         )
         last_booking_at = latest_booking.bookedAt if latest_booking else None
 
+        active_booking_statuses = [BookingStatus.CONFIRMED, BookingStatus.ATTENDED]
+
         total_class_bookings = await prisma.booking.count(
-            where={"userId": user.id, "classId": {"not": None}}
+            where={
+                "userId": user.id,
+                "classId": {"not": None},
+                "status": {"in": active_booking_statuses},
+            }
         )
         total_course_bookings = await prisma.booking.count(
-            where={"userId": user.id, "courseId": {"not": None}}
+            where={
+                "userId": user.id,
+                "courseId": {"not": None},
+                "status": {"in": active_booking_statuses},
+            }
         )
 
         active_membership = await prisma.membership.find_first(
@@ -527,7 +537,10 @@ class MemberService:
         )
 
         total_class_bookings_count = await prisma.booking.count(
-            where={"userId": member_id}
+            where={
+                "userId": member_id,
+                "status": {"in": [BookingStatus.CONFIRMED, BookingStatus.ATTENDED]},
+            }
         )
 
         active_membership_detail = None

@@ -648,50 +648,81 @@ class ClassesService:
         )
         if not cls:
             raise HTTPException(status_code=404, detail="Class not found")
+        if cls.status == ClassStatus.CANCELLED:
+            raise HTTPException(status_code=400, detail="Class is already cancelled")
 
+        now_utc = datetime.now(timezone.utc)
         await prisma.classes.update(
             where={"id": data.classId},
             data={
                 "status":             ClassStatus.CANCELLED,
-                "cancelledAt":        datetime.utcnow(),
+                "cancelledAt":        now_utc,
                 "cancellationReason": data.reason,
             },
         )
 
+        from app.services.booking_payment_service import BookingPaymentService
+
+        should_refund = str(data.refundPolicy or "full").strip().lower() != "none"
         active_bookings = [
             b for b in cls.bookings
             if b.status in [BookingStatus.CONFIRMED, BookingStatus.PENDING]
         ]
+
+        refunded_count = 0
+        notifications_sent = 0
         for booking in active_bookings:
+            was_confirmed = booking.status == BookingStatus.CONFIRMED
             await prisma.booking.update(
                 where={"id": booking.id},
-                data={"status": BookingStatus.CANCELLED},
+                data={
+                    "status": BookingStatus.CANCELLED,
+                    "cancelledAt": now_utc,
+                    "notes": f"Class cancelled: {data.reason}",
+                },
             )
 
-        if data.notifyParticipants and active_bookings:
-            msg = f"Class '{cls.title}' has been cancelled. Reason: {data.reason}"
-            # Collect the user records once, then fan-out concurrently across
-            # both channels (in-app + WhatsApp) via the central dispatcher.
-            recipients = []
-            for booking in active_bookings:
+            if not was_confirmed:
+                continue
+
+            refund_note = ""
+            if should_refund:
+                try:
+                    refund_msg, session_restored, channel = await BookingPaymentService.refund_booking(
+                        booking=booking,
+                        title=cls.title,
+                        reason=f"Class cancelled: {data.reason}",
+                    )
+                    refund_note = f" {refund_msg}"
+                    if session_restored or channel is not None:
+                        refunded_count += 1
+                except Exception as exc:
+                    refund_note = " If a refund applies, our studio team will process it shortly."
+                    import logging
+                    logging.getLogger(__name__).error(
+                        "Failed refunding booking=%s during class cancel=%s: %s",
+                        booking.id, data.classId, exc,
+                    )
+
+            if data.notifyParticipants:
                 user = await prisma.user.find_unique(where={"id": booking.userId})
                 if user:
-                    recipients.append(user)
-
-            if recipients:
-                await dispatch_push_notification(
-                    users=recipients,
-                    title="Class Cancelled",
-                    message=msg,
-                    notification_type="WARNING",
-                    send_via_app=True,
-                    send_via_whatsapp=True,
-                )
+                    msg = f"Class '{cls.title}' has been cancelled. Reason: {data.reason}.{refund_note}"
+                    await dispatch_push_notification(
+                        users=[user],
+                        title="Class Cancelled",
+                        message=msg,
+                        notification_type="WARNING",
+                        send_via_app=True,
+                        send_via_whatsapp=True,
+                    )
+                    notifications_sent += 1
 
         return {
             "message":           f"Class cancelled. {len(active_bookings)} bookings cancelled.",
             "refundPolicy":      data.refundPolicy,
-            "notificationsSent": len(active_bookings) if data.notifyParticipants else 0,
+            "refundedBookings":  refunded_count,
+            "notificationsSent": notifications_sent,
         }
 
     # ============================================

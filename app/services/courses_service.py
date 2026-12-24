@@ -338,42 +338,70 @@ class CoursesService:
         )
         if not course:
             raise HTTPException(status_code=404, detail="Course not found")
+        if course.status == CourseStatus.CANCELLED:
+            raise HTTPException(status_code=400, detail="Course is already cancelled")
 
+        now_utc = datetime.utcnow()
         # Cancel the course record
         await prisma.course.update(
             where={"id": data.courseId},
             data={
                 "status":             CourseStatus.CANCELLED,
-                "cancelledAt":        datetime.utcnow(),
+                "cancelledAt":        now_utc,
                 "cancellationReason": data.reason,
             },
         )
 
-        # Cancel all active bookings
-        booking_ids = [b.id for b in course.bookings]
-        if booking_ids:
-            await prisma.booking.update_many(
-                where={"id": {"in": booking_ids}},
-                data={"status": BookingStatus.CANCELLED},
-            )
+        from app.services.booking_payment_service import BookingPaymentService
 
-        # Notify participants — fan-out concurrently across in-app + WhatsApp
-        enrolled_users = {b.user.id: b.user for b in course.bookings}
-        if data.notifyParticipants and enrolled_users:
-            msg = f"Course '{course.title}' has been cancelled. Reason: {data.reason}"
-            await dispatch_push_notification(
-                users=list(enrolled_users.values()),
-                title="Course Cancelled",
-                message=msg,
-                notification_type="WARNING",
-                send_via_app=True,
-                send_via_whatsapp=True,
+        should_refund = str(data.refundPolicy or "full").strip().lower() != "none"
+        refunded_count = 0
+        notifications_sent = 0
+
+        for booking in course.bookings:
+            was_confirmed = booking.status == BookingStatus.CONFIRMED
+            await prisma.booking.update(
+                where={"id": booking.id},
+                data={
+                    "status": BookingStatus.CANCELLED,
+                    "cancelledAt": now_utc,
+                    "notes": f"Course cancelled: {data.reason}",
+                },
             )
+            if not was_confirmed:
+                continue
+
+            refund_note = ""
+            if should_refund:
+                try:
+                    refund_msg, session_restored, channel = await BookingPaymentService.refund_booking(
+                        booking=booking,
+                        title=course.title,
+                        reason=f"Course cancelled: {data.reason}",
+                    )
+                    refund_note = f" {refund_msg}"
+                    if session_restored or channel is not None:
+                        refunded_count += 1
+                except Exception:
+                    refund_note = " If a refund applies, our studio team will process it shortly."
+
+            if data.notifyParticipants and getattr(booking, "user", None):
+                msg = f"Course '{course.title}' has been cancelled. Reason: {data.reason}.{refund_note}"
+                await dispatch_push_notification(
+                    users=[booking.user],
+                    title="Course Cancelled",
+                    message=msg,
+                    notification_type="WARNING",
+                    send_via_app=True,
+                    send_via_whatsapp=True,
+                )
+                notifications_sent += 1
 
         return {
-            "message":        "Course cancelled successfully",
-            "studentsNotified": len(enrolled_users) if data.notifyParticipants else 0,
-            "refundPolicy":   data.refundPolicy,
+            "message":          "Course cancelled successfully",
+            "studentsNotified": notifications_sent,
+            "refundedBookings": refunded_count,
+            "refundPolicy":     data.refundPolicy,
         }
 
     # ============================================
