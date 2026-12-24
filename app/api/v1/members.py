@@ -924,7 +924,7 @@ async def update_member(
     bio: Optional[str] = Form(default=None, description="Short bio / about text"),
     dateOfBirth: Optional[str] = Form(
         default=None,
-        description="Birthday in DD-MM format (day + month only, e.g. '25-12')"
+        description="Date of birth in DD-MM-YYYY format (e.g. '25-12-1995') or legacy DD-MM"
     ),
 
     # ── Image ──────────────────────────────────────────────────────
