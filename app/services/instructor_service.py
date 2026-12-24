@@ -21,7 +21,7 @@ from app.models.instructor_model import (
     UpcomingClassBrief,
     UpcomingCourseBrief,
 )
-from prisma.enums import UserRole, InstructorType, ClassStatus, CourseStatus
+from prisma.enums import UserRole, InstructorType, ClassStatus, CourseStatus, BookingStatus
 from app.core.permissions import is_owner_or_allowed as _is_owner_or_allowed, Resource as _Resource
 from app.core.account_deletion_service import purge_and_delete_user
 from app.core.user_lookup import find_user_by_email_ci
@@ -68,9 +68,14 @@ class InstructorService:
           favoured_by (union of class + course wishlist users),
           total_students (union of class + course booking users)
         """
+        active_booking_statuses = {BookingStatus.CONFIRMED, BookingStatus.ATTENDED}
+
         # ── Classes ─────────────────────────────────────────────────
         total_classes = await prisma.classes.count(
-            where={"instructorId": instructor_id}
+            where={
+                "instructorId": instructor_id,
+                "status": {"not": ClassStatus.CANCELLED},
+            }
         )
         instructor_classes = await prisma.classes.find_many(
             where={"instructorId": instructor_id},
@@ -80,13 +85,17 @@ class InstructorService:
         class_wishlist_ids: set = set()
         for cls in instructor_classes:
             for b in cls.bookings:
-                class_student_ids.add(b.userId)
+                if b.status in active_booking_statuses:
+                    class_student_ids.add(b.userId)
             for w in cls.wishlists:
                 class_wishlist_ids.add(w.userId)
 
         # ── Courses ──────────────────────────────────────────────────
         total_courses = await prisma.course.count(
-            where={"instructorId": instructor_id}
+            where={
+                "instructorId": instructor_id,
+                "status": {"not": CourseStatus.CANCELLED},
+            }
         )
         instructor_courses = await prisma.course.find_many(
             where={"instructorId": instructor_id},
@@ -96,7 +105,8 @@ class InstructorService:
         course_wishlist_ids: set = set()
         for course in instructor_courses:
             for b in course.bookings:
-                course_student_ids.add(b.userId)
+                if b.status in active_booking_statuses:
+                    course_student_ids.add(b.userId)
             for w in course.wishlists:
                 course_wishlist_ids.add(w.userId)
 

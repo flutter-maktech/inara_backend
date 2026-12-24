@@ -52,7 +52,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone, timedelta
-from typing import Optional
+from typing import Optional, Tuple
 
 from fastapi import HTTPException, status
 
@@ -478,24 +478,6 @@ class BookingPaymentService:
         refund_eligible = hours_until_start >= CANCELLATION_WINDOW_HOURS
         refund_amount = booking.amountPaid if refund_eligible and booking.amountPaid else 0.0
 
-        # ── Was this booking funded by a package session? ──────────────────
-        # A booking is package-funded when it was confirmed at 0 QAR via the
-        # explicit PACKAGE payment method (see initiate_booking_payment). The
-        # funding instance's id was recorded on the PaymentLog at booking time
-        # since the Booking row itself has no dedicated column for it.
-        funded_membership_id: Optional[str] = None
-        if booking.classId and booking.paymentLogId:
-            funding_log = await prisma.paymentlog.find_unique(where={"id": booking.paymentLogId})
-            if funding_log and funding_log.gatewayResponse:
-                raw_meta = funding_log.gatewayResponse
-                if isinstance(raw_meta, str):
-                    try:
-                        raw_meta = json.loads(raw_meta)
-                    except (json.JSONDecodeError, ValueError):
-                        raw_meta = {}
-                if isinstance(raw_meta, dict):
-                    funded_membership_id = raw_meta.get("fundedByMembershipId")
-
         # Cancel the booking
         await prisma.booking.update(
             where={"id": booking_id},
@@ -522,9 +504,6 @@ class BookingPaymentService:
                     data={"availableSeat": course.availableSeat + 1},
                 )
 
-        # Default outcome for the only case that's settled immediately — every
-        # other case is decided definitively by the branches further below,
-        # so no placeholder value is needed for them here.
         session_restored = False
         if not refund_eligible:
             refund_message = (
@@ -532,81 +511,11 @@ class BookingPaymentService:
                 f"{CANCELLATION_WINDOW_HOURS} hours of its start time."
             )
         else:
-            refund_message = ""  # set definitively by one of the branches below
-
-        if refund_eligible and funded_membership_id:
-            # ── PACKAGE-funded booking: restore the session, not QAR ──────────
-            try:
-                restored = await _restore_package_session(funded_membership_id)
-            except Exception as exc:
-                logger.error(
-                    "Package session restoration failed for booking=%s membership=%s err=%s",
-                    booking_id, funded_membership_id, exc,
-                )
-                restored = False
-
-            if restored:
-                session_restored = True
-                refund_message = f"Your session for '{title}' has been returned to your package."
-            else:
-                refund_message = (
-                    f"'{title}' was cancelled, but we couldn't automatically restore your "
-                    f"package session — please contact support."
-                )
-
-        elif refund_eligible and refund_amount > 0:
-            # ── Paid in real QAR — refund to wallet (or gateway as fallback) ──
-            original_method = booking.paymentMethod or "WALLET"
-
-            if original_method == "WALLET":
-                await WalletService.refund_to_wallet(
-                    user_id=user_id,
-                    amount=refund_amount,
-                    description=f"Refund: cancelled '{title}'",
-                    reference_id=booking_id,
-                )
-                refund_message = f"QAR {refund_amount:.2f} refunded to your wallet."
-
-            else:
-                # GATEWAY refund — look up PaymentLog for gatewayPaymentId
-                log = await prisma.paymentlog.find_first(
-                    where={"module": "BOOKING", "userId": user_id},
-                    order={"createdAt": "desc"},
-                )
-                gateway_payment_id = log.gatewayPaymentId if log else None
-
-                if gateway_payment_id:
-                    try:
-                        await PaymentService.make_refund(
-                            payment_id=gateway_payment_id,
-                            amount=refund_amount,
-                            reason="Booking cancellation",
-                        )
-                        refund_message = f"QAR {refund_amount:.2f} refund initiated to your original payment method."
-                    except ValueError as exc:
-                        logger.error("Gateway refund failed for booking %s: %s", booking_id, exc)
-                        # Fallback to wallet credit
-                        await WalletService.refund_to_wallet(
-                            user_id=user_id,
-                            amount=refund_amount,
-                            description=f"Refund (gateway fallback): {title}",
-                            reference_id=booking_id,
-                        )
-                        refund_message = f"QAR {refund_amount:.2f} refunded to your wallet (gateway refund unavailable)."
-                else:
-                    await WalletService.refund_to_wallet(
-                        user_id=user_id,
-                        amount=refund_amount,
-                        description=f"Refund: {title}",
-                        reference_id=booking_id,
-                    )
-                    refund_message = f"QAR {refund_amount:.2f} refunded to your wallet."
-
-        elif refund_eligible and refund_amount == 0 and not funded_membership_id:
-            # Eligible by timing, but there was nothing paid in QAR and no
-            # package session to restore (e.g. membership-covered, or a
-            # genuinely free class) — correctly nothing further to do.
-            refund_message = f"'{title}' was cancelled. No payment was made for this booking, so there is nothing to refund."
+            refund_message, session_restored, _ = await BookingPaymentService.refund_booking(
+                booking=booking,
+                title=title,
+                reason=reason or "Booking cancellation",
+            )
 
         logger.info(
             "Booking cancelled: user=%s booking=%s refund_eligible=%s amount=%.2f session_restored=%s",
@@ -641,6 +550,132 @@ class BookingPaymentService:
                 "wallet, or — if paid using a package — the session is returned to that package."
             ),
         }
+
+    @staticmethod
+    async def refund_booking(
+        *,
+        booking: object,
+        title: str,
+        reason: str = "Booking cancellation",
+    ) -> Tuple[str, bool, Optional[str]]:
+        """
+        Process a full refund/session restoration for an eligible cancelled booking.
+
+        Shared across member cancellations (>= 3h before start) and admin/studio
+        class or course cancellations (unconditional). Uses `booking.paymentLogId`
+        first so package metadata and MyFatoorah PaymentIds always match the exact
+        transaction that funded this booking.
+        """
+        user_id = getattr(booking, "userId", None)
+        booking_id = getattr(booking, "id", "")
+        payment_log_id = getattr(booking, "paymentLogId", None)
+        refund_amount = float(getattr(booking, "amountPaid", 0.0) or 0.0)
+
+        funding_log = None
+        funded_membership_id: Optional[str] = None
+        if payment_log_id:
+            funding_log = await prisma.paymentlog.find_unique(where={"id": payment_log_id})
+            if funding_log and getattr(funding_log, "gatewayResponse", None):
+                raw_meta = funding_log.gatewayResponse
+                if isinstance(raw_meta, str):
+                    try:
+                        raw_meta = json.loads(raw_meta)
+                    except (json.JSONDecodeError, ValueError):
+                        raw_meta = {}
+                if isinstance(raw_meta, dict):
+                    funded_membership_id = raw_meta.get("fundedByMembershipId")
+
+        if funded_membership_id:
+            try:
+                restored = await _restore_package_session(funded_membership_id)
+            except Exception as exc:
+                logger.error(
+                    "Package session restoration failed for booking=%s membership=%s err=%s",
+                    booking_id, funded_membership_id, exc,
+                )
+                restored = False
+
+            if restored:
+                return (
+                    f"Your session for '{title}' has been returned to your package.",
+                    True,
+                    "package",
+                )
+            return (
+                f"'{title}' was cancelled, but we couldn't automatically restore your "
+                f"package session — please contact support.",
+                False,
+                None,
+            )
+
+        if refund_amount > 0 and user_id:
+            original_method = str(getattr(booking, "paymentMethod", None) or "WALLET").upper()
+
+            if original_method == "WALLET":
+                await WalletService.refund_to_wallet(
+                    user_id=user_id,
+                    amount=refund_amount,
+                    description=f"Refund: cancelled '{title}'",
+                    reference_id=booking_id,
+                )
+                return f"QAR {refund_amount:.2f} refunded to your wallet.", False, "wallet"
+
+            # GATEWAY refund — prefer exact paymentLogId linked to this booking
+            gateway_log = funding_log
+            if gateway_log is None or not getattr(gateway_log, "gatewayPaymentId", None):
+                gateway_log = await prisma.paymentlog.find_first(
+                    where={"module": "BOOKING", "userId": user_id, "status": "SUCCESS"},
+                    order={"createdAt": "desc"},
+                )
+
+            gateway_payment_id = getattr(gateway_log, "gatewayPaymentId", None) if gateway_log else None
+            if gateway_payment_id:
+                try:
+                    await PaymentService.make_refund(
+                        payment_id=gateway_payment_id,
+                        amount=refund_amount,
+                        reason=reason,
+                    )
+                    if gateway_log and getattr(gateway_log, "id", None):
+                        try:
+                            await prisma.paymentlog.update(
+                                where={"id": gateway_log.id},
+                                data={"status": "REFUNDED"},
+                            )
+                        except Exception as log_exc:
+                            logger.warning("Failed updating paymentlog %s status: %s", gateway_log.id, log_exc)
+                    return (
+                        f"QAR {refund_amount:.2f} refund initiated to your original payment method.",
+                        False,
+                        "gateway",
+                    )
+                except ValueError as exc:
+                    logger.error("Gateway refund failed for booking %s: %s", booking_id, exc)
+                    await WalletService.refund_to_wallet(
+                        user_id=user_id,
+                        amount=refund_amount,
+                        description=f"Refund (gateway fallback): {title}",
+                        reference_id=booking_id,
+                    )
+                    return (
+                        f"QAR {refund_amount:.2f} refunded to your wallet (gateway refund unavailable).",
+                        False,
+                        "wallet_fallback",
+                    )
+
+            await WalletService.refund_to_wallet(
+                user_id=user_id,
+                amount=refund_amount,
+                description=f"Refund: {title}",
+                reference_id=booking_id,
+            )
+            return f"QAR {refund_amount:.2f} refunded to your wallet.", False, "wallet_fallback"
+
+        return (
+            f"'{title}' was cancelled. No payment was made for this booking, so there is nothing to refund.",
+            False,
+            None,
+        )
 
     # ── POST /payments/courses/pay ────────────────────────────────────────────
 
