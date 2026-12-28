@@ -380,11 +380,19 @@ class ClassesService:
         if not class_obj:
             raise HTTPException(status_code=404, detail="Class not found")
 
-        confirmed_bookings = [
-            b for b in (class_obj.bookings or [])
-            if b.status in [BookingStatus.CONFIRMED, BookingStatus.ATTENDED]
-        ]
-        booked_seats = len(confirmed_bookings)
+        if include_bookings:
+            confirmed_bookings = [
+                b for b in (class_obj.bookings or [])
+                if b.status in [BookingStatus.CONFIRMED, BookingStatus.ATTENDED]
+            ]
+            booked_seats = len(confirmed_bookings)
+        else:
+            booked_seats = await prisma.booking.count(
+                where={
+                    "classId": class_id,
+                    "status": {"in": [BookingStatus.CONFIRMED, BookingStatus.ATTENDED]},
+                }
+            )
 
         instructor_info = {
             "id":     class_obj.instructor.id,
