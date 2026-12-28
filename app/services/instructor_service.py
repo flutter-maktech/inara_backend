@@ -23,7 +23,8 @@ from app.models.instructor_model import (
 )
 from prisma.enums import UserRole, InstructorType, ClassStatus, CourseStatus, BookingStatus
 from app.core.permissions import is_owner_or_allowed as _is_owner_or_allowed, Resource as _Resource
-from app.core.account_deletion_service import purge_and_delete_user
+from app.core.account_deletion_service import anonymize_and_wipe_user, purge_and_delete_user
+from app.core.dob_utils import validate_dob
 from app.core.user_lookup import find_user_by_email_ci
 
 
@@ -117,12 +118,27 @@ class InstructorService:
             "total_students": len(class_student_ids  | course_student_ids),
         }
 
+    @staticmethod
+    def _can_manage_dob(caller: Any, target_user: Any) -> bool:
+        """
+        Strict privacy gate for Instructor date of birth:
+          • Admin may view/edit DOB for both Lead and Drop-in instructors.
+          • A Lead Instructor may view/edit ONLY their own DOB.
+          • Everyone else (Managers, other Instructors, Members) gets None / 403.
+        """
+        if not caller or not target_user:
+            return False
+        if getattr(caller, "role", None) == UserRole.ADMIN:
+            return True
+        inst_type = str(getattr(target_user, "instructorType", "LEAD") or "LEAD").upper()
+        return inst_type == "LEAD" and getattr(caller, "id", None) == getattr(target_user, "id", None)
+
     # ─────────────────────────────────────────
     # HELPER: build one InstructorBrief row
     # ─────────────────────────────────────────
 
     @staticmethod
-    async def _build_instructor_brief(user) -> InstructorBrief:
+    async def _build_instructor_brief(user, can_view_dob: bool = False) -> InstructorBrief:
         stats = await InstructorService._compute_instructor_stats(user.id)
         return InstructorBrief(
             id=user.id,
@@ -132,7 +148,8 @@ class InstructorService:
             avatar=user.avatar,
             backgroundImage=user.address,   
             speciality=user.speciality,     
-            bio=user.bio,                   
+            bio=user.bio,
+            dateOfBirth=getattr(user, "dateOfBirth", None) if can_view_dob else None,
             instructorType=str(getattr(user, "instructorType", "LEAD") or "LEAD"),
             totalClasses=stats["total_classes"],
             totalCourses=stats["total_courses"],
@@ -184,8 +201,12 @@ class InstructorService:
             order={"createdAt": "desc"},
         )
 
+        caller = await prisma.user.find_unique(where={"id": caller_id})
         instructors = [
-            await InstructorService._build_instructor_brief(u)
+            await InstructorService._build_instructor_brief(
+                u,
+                can_view_dob=InstructorService._can_manage_dob(caller, u),
+            )
             for u in users
         ]
 
@@ -202,10 +223,13 @@ class InstructorService:
     # ─────────────────────────────────────────
 
     @staticmethod
-    async def get_instructor_profile(instructor_id: str) -> InstructorProfile:
+    async def get_instructor_profile(
+        instructor_id: str,
+        caller_id: Optional[str] = None,
+    ) -> InstructorProfile:
         """
         Full profile: stats + upcoming Classes list + upcoming Courses list.
-        No admin guard — any authenticated user can view.
+        dateOfBirth is included ONLY for Admin (or the Lead Instructor viewing themselves).
         """
         user = await prisma.user.find_unique(where={"id": instructor_id})
         if not user or user.role != UserRole.INSTRUCTOR:
@@ -213,6 +237,8 @@ class InstructorService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Instructor not found",
             )
+        caller = await prisma.user.find_unique(where={"id": caller_id}) if caller_id else None
+        can_view_dob = InstructorService._can_manage_dob(caller, user)
 
         now   = _now_utc()
         stats = await InstructorService._compute_instructor_stats(instructor_id)
@@ -231,9 +257,15 @@ class InstructorService:
 
         upcoming_classes = []
         for cls in upcoming_classes_raw:
-            confirmed = sum(
+            booked = sum(
                 1 for b in cls.bookings
-                if b.status in ("CONFIRMED", "PENDING")
+                if b.status in (BookingStatus.CONFIRMED, BookingStatus.ATTENDED, BookingStatus.PENDING)
+            )
+            fallback_avail = max(0, (cls.maxParticipants or 0) - booked)
+            avail_spots = (
+                max(0, min(cls.availableSeat, fallback_avail))
+                if cls.availableSeat is not None and cls.maxParticipants is not None
+                else (max(0, cls.availableSeat) if cls.availableSeat is not None else fallback_avail)
             )
             upcoming_classes.append(
                 UpcomingClassBrief(
@@ -244,7 +276,7 @@ class InstructorService:
                     duration=cls.duration,
                     price=cls.price or 0.0,
                     gender=cls.gender,
-                    availableSpots=max(0, (cls.maxParticipants or 0) - confirmed),
+                    availableSpots=avail_spots,
                     totalSpots=cls.maxParticipants,
                     instructorName=user.name,
                     instructorAvatar=user.avatar,
@@ -265,9 +297,15 @@ class InstructorService:
 
         upcoming_courses = []
         for course in upcoming_courses_raw:
-            confirmed = sum(
+            booked = sum(
                 1 for b in course.bookings
-                if b.status in ("CONFIRMED", "PENDING")
+                if b.status in (BookingStatus.CONFIRMED, BookingStatus.ATTENDED, BookingStatus.PENDING)
+            )
+            fallback_avail = max(0, (course.maxParticipants or 0) - booked)
+            avail_spots = (
+                max(0, min(course.availableSeat, fallback_avail))
+                if course.availableSeat is not None and course.maxParticipants is not None
+                else (max(0, course.availableSeat) if course.availableSeat is not None else fallback_avail)
             )
             upcoming_courses.append(
                 UpcomingCourseBrief(
@@ -278,7 +316,7 @@ class InstructorService:
                     duration=course.duration,
                     price=course.price or 0.0,
                     gender=course.gender,
-                    availableSpots=max(0, (course.maxParticipants or 0) - confirmed),
+                    availableSpots=avail_spots,
                     totalSpots=course.maxParticipants,
                     instructorName=user.name,
                     instructorAvatar=user.avatar,
@@ -294,6 +332,7 @@ class InstructorService:
             backgroundImage=user.address,   # backgroundImage → user.address (unchanged)
             speciality=user.speciality,     # speciality → user.speciality (dedicated column)
             bio=user.bio,                   # bio → user.bio (dedicated column)
+            dateOfBirth=getattr(user, "dateOfBirth", None) if can_view_dob else None,
             instructorType=str(getattr(user, "instructorType", "LEAD") or "LEAD"),
             joinedAt=user.createdAt,
             totalClasses=stats["total_classes"],
@@ -338,6 +377,24 @@ class InstructorService:
                     detail=f"Email already in use by another active {active_role} account",
                 )
 
+        dob_value: Optional[str] = None
+        if data.dateOfBirth is not None and data.dateOfBirth.strip():
+            caller = await prisma.user.find_unique(where={"id": caller_id})
+            if not caller or caller.role != UserRole.ADMIN:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only Admin can set a Drop-in instructor's date of birth",
+                )
+            try:
+                dob_value = validate_dob(
+                    data.dateOfBirth, require_year=True, min_age_years=18
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                )
+
         drop_in_data = {
             "name": clean_name,
             "email": clean_email,
@@ -347,6 +404,11 @@ class InstructorService:
             "bio": data.bio.strip() if data.bio else None,
             "avatar": data.avatar,
             "address": data.backgroundImage,
+            "gender": None,
+            "dateOfBirth": dob_value,
+            "provider": None,
+            "providerId": None,
+            "lastLoginAt": None,
             "role": UserRole.INSTRUCTOR,
             "instructorType": InstructorType.DROP_IN,
             "isActive": True,
@@ -361,7 +423,7 @@ class InstructorService:
         else:
             user = await prisma.user.create(data=drop_in_data)
 
-        return await InstructorService.get_instructor_profile(user.id)
+        return await InstructorService.get_instructor_profile(user.id, caller_id=caller_id)
 
     # ─────────────────────────────────────────
     # 3. UPDATE INSTRUCTOR
@@ -439,11 +501,30 @@ class InstructorService:
         if data.backgroundImage is not None:
             update_dict["address"] = data.backgroundImage 
 
+        if data.dateOfBirth is not None:
+            if not InstructorService._can_manage_dob(caller, instructor):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You don't have permission to edit this instructor's date of birth",
+                )
+            if data.dateOfBirth.strip():
+                try:
+                    update_dict["dateOfBirth"] = validate_dob(
+                        data.dateOfBirth, require_year=True, min_age_years=18
+                    )
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=str(exc),
+                    )
+            else:
+                update_dict["dateOfBirth"] = None
+
         if not update_dict:
-            return await InstructorService.get_instructor_profile(instructor_id)
+            return await InstructorService.get_instructor_profile(instructor_id, caller_id=caller_id)
 
         await prisma.user.update(where={"id": instructor_id}, data=update_dict)
-        return await InstructorService.get_instructor_profile(instructor_id)
+        return await InstructorService.get_instructor_profile(instructor_id, caller_id=caller_id)
 
     # ─────────────────────────────────────────
     # 4. EXPORT TO EXCEL
@@ -511,40 +592,18 @@ class InstructorService:
         caller_id: str,
         instructor_id: str,
         force: bool = False,
+        keep_member: bool = False,
     ) -> Dict[str, Any]:
         """
-        Two-path delete — the same "Enterprise Standard" strategy already
-        used for Products (see product_service.py::delete_product).
-
-        WHY two paths — the FK reality:
-          courses.instructor_id  → users.id   ON DELETE RESTRICT
-          classes.instructor_id  → users.id   ON DELETE RESTRICT
-        Postgres refuses to delete a User row while ANY class or course
-        still references them as instructor — regardless of that class/
-        course's status. An instructor with teaching history can't be
-        hard-deleted without either (a) the delete failing outright, or
-        (b) cascading their classes/courses away, which would silently
-        wipe out OTHER members' booking/review/wishlist history for those
-        sessions. Neither is acceptable as a silent default, so:
-
-        ── PATH A  force=False (default) — Soft-delete ────────────────────
-        Deactivates the account (isActive=False). Always safe, always
-        works, regardless of teaching history — the instructor disappears
-        from active listings (get_all_instructors already filters on
-        isActive=True) and can no longer log in, while every class/course
-        they ever taught, and everyone's bookings/reviews for those, stay
-        fully intact. Idempotent — already-inactive instructors return
-        200 immediately without modifying anything.
-
-        ── PATH B  force=True — Hard-delete ────────────────────────────────
-        Only proceeds when the instructor has ZERO classes and ZERO
-        courses on record (e.g. one invited by mistake who never taught
-        anything). Otherwise raises 409 with the exact counts so the
-        caller understands why, and can fall back to the safe default.
-        When safe, purges the instructor's own owned rows (bookings,
-        wallet, cart, etc. — in case they also used the app as a
-        participant) and deletes the account, via the same shared,
-        transaction-safe helper used for self-delete and manager-delete.
+        Delete or demote an instructor account:
+          - keep_member=True: Removes from Instructor list (`role=USER`, clears
+            instructor speciality/backgroundImage) while retaining Member access.
+          - keep_member=False & 0 classes/courses: Permanently deletes user + all owned rows.
+          - keep_member=False & >0 classes/courses:
+              * force=True raises 409 Conflict.
+              * force=False anonymizes & wipes all personal info, credentials, and tokens,
+                freeing the email address for clean re-invitation while keeping historical
+                class/course FKs intact.
         """
         await InstructorService._require_admin_or_manager(caller_id)
 
@@ -555,43 +614,46 @@ class InstructorService:
                 detail="Instructor not found",
             )
 
-        # ═════════════════════════════════════════════════════════════
-        # PATH A — SOFT DELETE (default)
-        # ═════════════════════════════════════════════════════════════
-        if not force:
-            if not instructor.isActive:
-                return {
-                    "message": "Instructor is already deactivated",
-                    "instructorId": instructor_id,
-                    "action": "soft_delete",
-                }
-
+        if keep_member:
             await prisma.user.update(
                 where={"id": instructor_id},
-                data={"isActive": False},
+                data={
+                    "role": UserRole.USER,
+                    "instructorType": InstructorType.LEAD,
+                    "speciality": None,
+                    "address": None,
+                    "isActive": True,
+                    "lastLoginAt": getattr(instructor, "lastLoginAt", None) or _now_utc(),
+                },
             )
             return {
-                "message": "Instructor deactivated successfully",
+                "message": "Instructor removed from instructor list and kept as a Member",
                 "instructorId": instructor_id,
-                "action": "soft_delete",
+                "action": "keep_member",
             }
 
-        # ═════════════════════════════════════════════════════════════
-        # PATH B — HARD DELETE (force=True)
-        # ═════════════════════════════════════════════════════════════
         stats = await InstructorService._compute_instructor_stats(instructor_id)
         if stats["total_classes"] > 0 or stats["total_courses"] > 0:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    f"Cannot permanently delete this instructor: they have "
-                    f"{stats['total_classes']} class(es) and {stats['total_courses']} "
-                    f"course(s) on record, which other members may have booked, "
-                    f"reviewed, or wishlisted. Use the default (non-force) delete "
-                    f"to deactivate instead, or reassign/remove those classes and "
-                    f"courses first if a permanent delete is truly required."
-                ),
-            )
+            if force:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Cannot permanently delete this instructor: they have "
+                        f"{stats['total_classes']} class(es) and {stats['total_courses']} "
+                        f"course(s) on record, which other members may have booked, "
+                        f"reviewed, or wishlisted. Use the default delete option "
+                        f"to wipe personal data instead, or remove them as instructor "
+                        f"while keeping their Member account."
+                    ),
+                )
+
+            wiped = await anonymize_and_wipe_user(instructor_id)
+            return {
+                "message": "Instructor removed and all personal data wiped successfully",
+                "instructorId": instructor_id,
+                "action": "anonymize_wipe",
+                **wiped,
+            }
 
         removed = await purge_and_delete_user(instructor_id)
         return {

@@ -274,15 +274,14 @@ class StorePaymentService:
         amount: float,
     ) -> None:
         """Mark a PENDING order as PAID after gateway confirmation. Idempotent."""
-        log = await prisma.paymentlog.find_first(
-            where={"referenceId": reference_id, "module": "ORDER"}
+        from app.core.payment_guards import claim_gateway_payment_log
+
+        log = await claim_gateway_payment_log(
+            module="ORDER",
+            reference_id=reference_id,
+            invoice_id=invoice_id,
         )
         if not log:
-            logger.error("Order payment log not found: ref=%s", reference_id)
-            return
-
-        if log.status == "SUCCESS":
-            logger.info("Order already confirmed for ref=%s — skipping", reference_id)
             return
 
         # gatewayResponse may be a dict (Prisma returns parsed Json) or a JSON string
@@ -305,27 +304,27 @@ class StorePaymentService:
             order = await prisma.order.find_unique(where={"id": order_id})
 
         if not order:
+            await prisma.paymentlog.update(where={"id": log.id}, data={"status": "PENDING"})
             logger.error("No pending order found for user=%s ref=%s", user_id, reference_id)
             return
 
         now = datetime.now(timezone.utc)
-        await prisma.order.update(
-            where={"id": order.id},
-            data={
-                "status": "PAID",
-                "paidAt": now,
-                "transactionId": invoice_id,
-            },
-        )
+        try:
+            await prisma.order.update(
+                where={"id": order.id},
+                data={
+                    "status": "PAID",
+                    "paidAt": now,
+                    "transactionId": invoice_id,
+                },
+            )
 
-        # Update sales counts
-        items = await prisma.orderitem.find_many(where={"orderId": order.id})
-        await _increment_sales_count_by_items(items)
-
-        await prisma.paymentlog.update(
-            where={"id": log.id},
-            data={"status": "SUCCESS", "gatewayPaymentId": invoice_id},
-        )
+            # Update sales counts
+            items = await prisma.orderitem.find_many(where={"orderId": order.id})
+            await _increment_sales_count_by_items(items)
+        except Exception:
+            await prisma.paymentlog.update(where={"id": log.id}, data={"status": "PENDING"})
+            raise
 
         logger.info("Store order gateway confirmed: user=%s order=%s ref=%s", user_id, order.id, reference_id)
 

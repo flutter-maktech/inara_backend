@@ -515,7 +515,19 @@ class RoleMatrixService:
             user_fields["instructorType"] = InstructorType.LEAD
 
         if existing_user:
-            # Reactivate previously deleted/inactive team member
+            # Reactivate previously deleted/inactive account cleanly with no stale fields
+            user_fields.update({
+                "bio": None,
+                "speciality": None,
+                "avatar": None,
+                "address": None,
+                "gender": None,
+                "provider": None,
+                "providerId": None,
+                "lastLoginAt": None,
+            })
+            if invitation.role != UserRole.INSTRUCTOR:
+                user_fields["instructorType"] = InstructorType.LEAD
             user = await prisma.user.update(
                 where={"id": existing_user.id},
                 data=user_fields,

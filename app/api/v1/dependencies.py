@@ -54,6 +54,7 @@ async def get_current_user(
         if payload is None:
             raise credentials_exception
         email: str = payload.get("sub")
+        uid: Optional[str] = payload.get("uid")
         if email is None:
             raise credentials_exception
         token_data = TokenData(email=email)
@@ -61,16 +62,15 @@ async def get_current_user(
         raise credentials_exception
 
     user = await prisma.user.find_unique(where={"email": token_data.email})
-    if user is None:
+    if user is None or (uid and user.id != uid):
         raise credentials_exception
     return user
 
 async def get_current_active_user(current_user = Depends(get_current_user)):
     if not current_user.isActive:
-        raise HTTPException(status_code=400, detail="Inactive user")
-    if str(getattr(current_user, "instructorType", "LEAD") or "LEAD") == "DROP_IN":
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Drop-in instructors do not have portal access",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account is inactive",
+            headers={"WWW-Authenticate": "Bearer"},
         )
     return current_user

@@ -204,7 +204,11 @@ class BookingPaymentService:
             )
 
             try:
-                await PackageService.decrement_session_for_user(user_id, class_id)
+                await PackageService.decrement_session_for_user(
+                    user_id,
+                    class_id,
+                    membership_id=membership_id,
+                )
             except Exception as exc:
                 logger.warning(
                     "Session decrement failed (non-fatal): user=%s class=%s err=%s",
@@ -858,15 +862,14 @@ class BookingPaymentService:
         Confirm a PENDING gateway booking (class or course) after payment.
         Idempotent — safe to call from both callback and webhook.
         """
-        log = await prisma.paymentlog.find_first(
-            where={"referenceId": reference_id, "module": "BOOKING"}
+        from app.core.payment_guards import claim_gateway_payment_log
+
+        log = await claim_gateway_payment_log(
+            module="BOOKING",
+            reference_id=reference_id,
+            invoice_id=invoice_id,
         )
         if not log:
-            logger.error("Booking payment log not found for ref=%s", reference_id)
-            return
-
-        if log.status == "SUCCESS":
-            logger.info("Booking already confirmed for ref=%s — skipping", reference_id)
             return
 
         # Find pending booking for this user (most recent)
@@ -875,17 +878,19 @@ class BookingPaymentService:
             order={"bookedAt": "desc"},
         )
         if not booking:
+            await prisma.paymentlog.update(where={"id": log.id}, data={"status": "PENDING"})
             logger.error("No pending booking found for user=%s ref=%s", user_id, reference_id)
             return
 
-        await prisma.booking.update(
-            where={"id": booking.id},
-            data={"status": "CONFIRMED", "paymentLogId": log.id},
-        )
-        await prisma.paymentlog.update(
-            where={"id": log.id},
-            data={"status": "SUCCESS", "gatewayPaymentId": invoice_id},
-        )
+        try:
+            await prisma.booking.update(
+                where={"id": booking.id},
+                data={"status": "CONFIRMED", "paymentLogId": log.id},
+            )
+        except Exception:
+            await prisma.paymentlog.update(where={"id": log.id}, data={"status": "PENDING"})
+            raise
+
         logger.info("Booking gateway confirmed: user=%s booking=%s ref=%s", user_id, booking.id, reference_id)
 
         # ── Notify user (in-app + WhatsApp, concurrent, best-effort) ──
@@ -1039,17 +1044,16 @@ async def _restore_package_session(membership_id: str) -> bool:
 
     # Resolve the Package template to check whether it has finite sessions
     package = await prisma.package.find_first(where={"name": membership.name})
-    if not package:
-        # Template deleted — still treat as unlimited / no counter to restore
+    if package:
+        _, total_sessions = _decode_time_restriction(package.timeRestriction)
+        if total_sessions is None:
+            # Unlimited sessions — counter is not tracked, nothing to restore
+            return True
+    elif (membership.progress or 0) <= 0:
         logger.info(
             "_restore_package_session: package template for '%s' not found; treating as unlimited",
             membership.name,
         )
-        return True
-
-    _, total_sessions = _decode_time_restriction(package.timeRestriction)
-    if total_sessions is None:
-        # Unlimited sessions — counter is not tracked, nothing to restore
         return True
 
     current_used = int(membership.progress or 0)

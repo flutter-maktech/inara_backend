@@ -55,7 +55,7 @@ from app.models.member_model import (
     AcceptMemberInvitationRequest,
     AcceptMemberInvitationResponse,
 )
-from prisma.enums import UserRole, MembershipStatus, BookingStatus, InvitationStatus
+from prisma.enums import UserRole, InstructorType, MembershipStatus, BookingStatus, InvitationStatus
 
 
 def _now_utc() -> datetime:
@@ -472,8 +472,21 @@ class MemberService:
         await MemberService._require_admin_or_manager(caller_id)
 
         where_clause: Dict[str, Any] = {
-            "role": UserRole.USER,
             "isActive": True,
+            "OR": [
+                {"role": UserRole.USER},
+                {
+                    "role": UserRole.INSTRUCTOR,
+                    "OR": [
+                        {"lastLoginAt": {"not": None}},
+                        {"provider": {"not": None}},
+                        {"bookings": {"some": {}}},
+                        {"memberships": {"some": {}}},
+                        {"orders": {"some": {}}},
+                        {"wallet": {"isNot": None}},
+                    ],
+                },
+            ],
         }
 
         if search:
@@ -524,7 +537,7 @@ class MemberService:
         await MemberService._require_admin_or_manager(caller_id)
 
         user = await prisma.user.find_unique(where={"id": member_id})
-        if not user or user.role != UserRole.USER:
+        if not user or not user.isActive or user.role not in [UserRole.USER, UserRole.INSTRUCTOR]:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Member not found"
@@ -711,7 +724,7 @@ class MemberService:
         await MemberService._require_admin_or_manager(caller_id)
 
         member = await prisma.user.find_unique(where={"id": member_id})
-        if not member or member.role != UserRole.USER:
+        if not member or member.role not in [UserRole.USER, UserRole.INSTRUCTOR]:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Member not found"
@@ -765,10 +778,20 @@ class MemberService:
         await MemberService._require_admin(caller_id)
 
         member = await prisma.user.find_unique(where={"id": member_id})
-        if not member or member.role != UserRole.USER:
+        if not member or member.role not in [UserRole.USER, UserRole.INSTRUCTOR]:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Member not found"
+            )
+
+        if member.role == UserRole.INSTRUCTOR:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "This member is also an active Instructor. Please remove them "
+                    "from the Instructors page where you can keep their Member account "
+                    "or wipe all data."
+                ),
             )
 
         # Prevent accidental self-deletion
@@ -875,8 +898,21 @@ class MemberService:
         await MemberService._require_admin_or_manager(caller_id)
 
         where_clause: Dict[str, Any] = {
-            "role": UserRole.USER,
             "isActive": True,
+            "OR": [
+                {"role": UserRole.USER},
+                {
+                    "role": UserRole.INSTRUCTOR,
+                    "OR": [
+                        {"lastLoginAt": {"not": None}},
+                        {"provider": {"not": None}},
+                        {"bookings": {"some": {}}},
+                        {"memberships": {"some": {}}},
+                        {"orders": {"some": {}}},
+                        {"wallet": {"isNot": None}},
+                    ],
+                },
+            ],
         }
         if search:
             where_clause["AND"] = [
@@ -1084,6 +1120,15 @@ class MemberService:
         # Block re-inviting an existing active user (case-insensitive)
         active_user, _ = await find_user_by_email_ci(prisma, clean_email)
         if active_user:
+            if active_user.role == UserRole.INSTRUCTOR:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "This email belongs to an active Instructor. Under single-account "
+                        "login, they can register or sign in directly in the mobile app "
+                        "using this same email."
+                    ),
+                )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="A user with this email already exists"
@@ -1381,6 +1426,16 @@ class MemberService:
         }
 
         if existing_user:
+            user_data.update({
+                "bio": None,
+                "speciality": None,
+                "avatar": None,
+                "address": None,
+                "provider": None,
+                "providerId": None,
+                "lastLoginAt": None,
+                "instructorType": InstructorType.LEAD,
+            })
             user = await prisma.user.update(
                 where={"id": existing_user.id},
                 data=user_data

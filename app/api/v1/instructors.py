@@ -95,6 +95,7 @@ async def _handle_create_drop_in(
     email: Optional[str],
     speciality: Optional[str],
     bio: Optional[str],
+    dateOfBirth: Optional[str],
     avatar: Optional[UploadFile],
     backgroundImage: Optional[UploadFile],
     caller_id: str,
@@ -115,6 +116,7 @@ async def _handle_create_drop_in(
         email=clean_email,
         speciality=speciality,
         bio=bio,
+        dateOfBirth=dateOfBirth,
         avatar=avatar_url,
         backgroundImage=background_url,
     )
@@ -132,6 +134,7 @@ async def create_drop_in_instructor(
     email: Optional[str] = Form(None),
     speciality: Optional[str] = Form(None),
     bio: Optional[str] = Form(None),
+    dateOfBirth: Optional[str] = Form(None),
     avatar: UploadFile = File(default=None),
     backgroundImage: UploadFile = File(default=None),
     current_user=Depends(get_current_active_user),
@@ -146,6 +149,7 @@ async def create_drop_in_instructor(
         email=email,
         speciality=speciality,
         bio=bio,
+        dateOfBirth=dateOfBirth,
         avatar=avatar,
         backgroundImage=backgroundImage,
         caller_id=current_user.id,
@@ -172,7 +176,10 @@ async def get_instructor_profile(
     **UI Reference:** Instructor Details side panel (Image 7)
     **Access:** Any authenticated user
     """
-    return await InstructorService.get_instructor_profile(instructor_id)
+    return await InstructorService.get_instructor_profile(
+        instructor_id,
+        caller_id=current_user.id,
+    )
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -181,7 +188,7 @@ async def get_instructor_profile(
 
 @router.patch("/{instructor_id}", response_model=InstructorProfile)
 async def update_instructor(
-instructor_id: str,
+    instructor_id: str,
     
     # ── Text fields ──────────────────────────────────────
     name: Optional[str] = Form(None),
@@ -189,6 +196,7 @@ instructor_id: str,
     email: Optional[EmailStr] = Form(None),
     speciality: Optional[str] = Form(None),
     bio: Optional[str] = Form(None),
+    dateOfBirth: Optional[str] = Form(None),
     
     # ── Image files ──────────────────────────────────────
     avatar: UploadFile = File(default=None),
@@ -212,6 +220,7 @@ instructor_id: str,
         email=email,
         speciality=speciality,
         bio=bio,
+        dateOfBirth=dateOfBirth,
         avatar=avatar_url,
         backgroundImage=background_url,
     )
@@ -233,36 +242,39 @@ async def delete_instructor(
     force: bool = Query(
         False,
         description=(
-            "false (default) = deactivate the instructor (safe, always works, "
-            "preserves their class/course history). "
-            "true = permanently delete — only allowed when they have zero "
-            "classes and zero courses on record; otherwise returns 409."
+            "false (default) = permanently delete when the instructor has zero "
+            "classes/courses, or anonymize and wipe all personal data while "
+            "preserving historical class/course records. "
+            "true = permanently delete only when zero classes/courses exist; "
+            "returns 409 otherwise."
+        ),
+    ),
+    keep_member: bool = Query(
+        False,
+        description=(
+            "true = remove from Instructors list (convert role INSTRUCTOR -> USER) "
+            "while keeping their Member mobile account, bookings, packages, and "
+            "wallet intact."
         ),
     ),
     current_user=Depends(get_current_active_user)
 ):
     """
-    Deactivate, or permanently delete, an instructor account.
+    Remove an instructor from the Instructor list:
+      • `keep_member=true` → demotes INSTRUCTOR → USER, wipes instructor-only
+        fields (speciality, background image), and keeps their Member account active.
+      • `keep_member=false` + 0 classes/courses → permanently deletes the account
+        and all user-owned data.
+      • `keep_member=false` + teaching history → anonymizes the instructor row and
+        wipes all personal info, auth tokens, and member-owned records while keeping
+        past class/course history valid (`force=true` raises 409 instead).
 
-    **Default behaviour (`force=false`):** deactivates the instructor
-    (`isActive=False`). They disappear from active instructor listings and
-    can no longer log in. Every class/course they've ever taught — and
-    every other member's booking/review/wishlist tied to those — is left
-    completely intact. Safe to call any time; idempotent if already
-    deactivated.
-
-    **`force=true`:** permanently deletes the account. Only succeeds when
-    the instructor has **zero** classes and **zero** courses on record —
-    otherwise responds `409 Conflict` explaining how many exist, since
-    Postgres itself won't allow deleting a user who is still referenced as
-    an instructor anywhere. Use the default (deactivate) for any instructor
-    with teaching history.
-
-    **UI Reference:** Delete action on Instructors page (Image 1)
+    **UI Reference:** Delete action on Instructors page
     **Access:** Admin and Manager
     """
     return await InstructorService.delete_instructor(
         caller_id=current_user.id,
         instructor_id=instructor_id,
         force=force,
+        keep_member=keep_member,
     )

@@ -55,6 +55,7 @@ class InstructorBrief(BaseModel):
     backgroundImage: Optional[str] = None
     speciality: Optional[str] = None
     bio: Optional[str] = None
+    dateOfBirth: Optional[str] = None
     instructorType: str = "LEAD"
     totalClasses: int = 0       # standalone Classes entity count
     totalCourses: int = 0       # standalone Courses entity count
@@ -93,6 +94,7 @@ class InstructorProfile(BaseModel):
     backgroundImage: Optional[str] = None
     speciality: Optional[str] = None
     bio: Optional[str] = None
+    dateOfBirth: Optional[str] = None
     instructorType: str = "LEAD"
     joinedAt: datetime
     totalClasses: int = 0
@@ -121,6 +123,7 @@ class DropInInstructorCreate(BaseModel):
     email: Optional[EmailStr] = None
     speciality: Optional[str] = None
     bio: Optional[str] = None
+    dateOfBirth: Optional[str] = None
     avatar: Optional[str] = None
     backgroundImage: Optional[str] = None
 
@@ -135,5 +138,6 @@ class InstructorUpdate(BaseModel):
     email: Optional[EmailStr] = None
     speciality: Optional[str] = None
     bio: Optional[str] = None
+    dateOfBirth: Optional[str] = None
     avatar: Optional[str] = None
     backgroundImage: Optional[str] = None

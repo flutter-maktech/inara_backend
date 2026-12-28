@@ -180,11 +180,6 @@ async def authenticate_social_user(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Service accounts cannot sign in via social providers.",
             )
-        if str(getattr(user, "instructorType", "LEAD") or "LEAD") == "DROP_IN":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Drop-in instructors do not have portal login access.",
-            )
 
         update_data: dict[str, Any] = {
             "isVerified": True,

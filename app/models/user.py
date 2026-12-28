@@ -17,7 +17,7 @@ def _validate_dob(v: Optional[str]) -> Optional[str]:
 
 
 class UserBase(BaseModel):
-    email: EmailStr
+    email: Optional[EmailStr] = None
     name: Optional[str] = None
     bio: Optional[str] = None
     avatar: Optional[str] = None
@@ -58,6 +58,7 @@ class UserUpdate(BaseModel):
 class UserResponse(UserBase):
     id: str
     role: str
+    instructorType: Optional[str] = None
     isActive: bool
     isVerified: bool
     phone: Optional[str] = None
@@ -91,6 +92,7 @@ class UserResponse(UserBase):
                 "gender": getattr(data, "gender", None),
                 "dateOfBirth": getattr(data, "dateOfBirth", None),
                 "role": getattr(data, "role", None),
+                "instructorType": getattr(data, "instructorType", None),
                 "isActive": getattr(data, "isActive", True),
                 "isVerified": getattr(data, "isVerified", False),
                 "speciality": getattr(data, "speciality", None),

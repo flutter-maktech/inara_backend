@@ -48,39 +48,27 @@ from typing import Any, Dict
 from app.db.db_client import prisma
 
 
-async def purge_and_delete_user(user_id: str) -> Dict[str, Any]:
-    """
-    Permanently delete a User row and every row that would otherwise block
-    that delete via an ON DELETE RESTRICT foreign key.
+async def _count_and_purge_owned_rows(tx: Any, user_id: str, user_email: Optional[str], wallet: Any) -> None:
+    """Delete all user-owned child rows and auth tokens inside an open transaction."""
+    if wallet:
+        await tx.wallettransaction.delete_many(where={"walletId": wallet.id})
+        await tx.wallet.delete(where={"id": wallet.id})
+    await tx.booking.delete_many(where={"userId": user_id})
+    await tx.membership.delete_many(where={"userId": user_id})
+    await tx.cartitem.delete_many(where={"userId": user_id})
+    await tx.order.delete_many(where={"userId": user_id})
+    await tx.paymentlog.delete_many(where={"userId": user_id})
+    await tx.review.delete_many(where={"userId": user_id})
+    await tx.wishlist.delete_many(where={"userId": user_id})
+    await tx.notification.delete_many(where={"userId": user_id})
+    if user_email:
+        await tx.otp.delete_many(where={"email": user_email})
+        await tx.invitation.delete_many(where={"email": user_email})
+        await tx.memberinvitation.delete_many(where={"email": user_email})
 
-    Runs as a SINGLE atomic transaction — either everything is removed, or
-    (on any error) nothing is, so the account is never left half-deleted.
 
-    Counts are captured BEFORE the transaction because `tx.delete_many()`
-    returns None inside a Prisma Python transaction, not a BatchPayload
-    (same constraint documented in product_service.py's delete_product).
-
-    Returns a dict of how many rows were removed per table, e.g.:
-        {
-            "walletTransactionsRemoved": 12,
-            "bookingsRemoved": 34,
-            "membershipsRemoved": 1,
-            "cartItemsRemoved": 0,
-            "ordersRemoved": 5,
-            "paymentLogsRemoved": 9,
-            "reviewsRemoved": 2,
-            "wishlistsRemoved": 3,
-            "notificationsRemoved": 18,
-        }
-
-    Caller responsibility: verify the user exists and is eligible for
-    deletion (role checks, "has no classes/courses" checks, etc.) BEFORE
-    calling this — it performs no authorization or eligibility checks of
-    its own, only the mechanical purge + delete.
-    """
-    wallet = await prisma.wallet.find_unique(where={"userId": user_id})
-
-    counts: Dict[str, Any] = {
+async def _snapshot_owned_counts(user_id: str, wallet: Any) -> Dict[str, Any]:
+    return {
         "walletTransactionsRemoved": (
             await prisma.wallettransaction.count(where={"walletId": wallet.id})
             if wallet else 0
@@ -95,30 +83,56 @@ async def purge_and_delete_user(user_id: str) -> Dict[str, Any]:
         "notificationsRemoved": await prisma.notification.count(where={"userId": user_id}),
     }
 
-    # Deletion order matters: children first, parent last.
-    #   1. wallet_transactions  (RESTRICT → wallets)   — must precede the wallet itself
-    #   2. wallet                (RESTRICT → users)
-    #   3. bookings               (RESTRICT → users)
-    #   4. memberships             (RESTRICT → users)
-    #   5. cart_items                (RESTRICT → users)
-    #   6. orders                     (RESTRICT → users; order_items CASCADE automatically)
-    #   7. payment_logs                (RESTRICT → users)
-    #   8. reviews                      (RESTRICT → users)
-    #   9. wishlists                     (RESTRICT → users)
-    #  10. notifications                  (RESTRICT → users)
-    #  11. user row itself                 (now safe — no dangling child rows remain)
+
+async def purge_and_delete_user(user_id: str) -> Dict[str, Any]:
+    """
+    Permanently delete a User row and every row that would otherwise block
+    that delete via an ON DELETE RESTRICT foreign key, plus all OTP/refresh tokens.
+    """
+    user = await prisma.user.find_unique(where={"id": user_id})
+    user_email = user.email if user else None
+    wallet = await prisma.wallet.find_unique(where={"userId": user_id})
+    counts = await _snapshot_owned_counts(user_id, wallet)
+
     async with prisma.tx() as tx:
-        if wallet:
-            await tx.wallettransaction.delete_many(where={"walletId": wallet.id})
-            await tx.wallet.delete(where={"id": wallet.id})
-        await tx.booking.delete_many(where={"userId": user_id})
-        await tx.membership.delete_many(where={"userId": user_id})
-        await tx.cartitem.delete_many(where={"userId": user_id})
-        await tx.order.delete_many(where={"userId": user_id})
-        await tx.paymentlog.delete_many(where={"userId": user_id})
-        await tx.review.delete_many(where={"userId": user_id})
-        await tx.wishlist.delete_many(where={"userId": user_id})
-        await tx.notification.delete_many(where={"userId": user_id})
+        await _count_and_purge_owned_rows(tx, user_id, user_email, wallet)
         await tx.user.delete(where={"id": user_id})
+
+    return counts
+
+
+async def anonymize_and_wipe_user(user_id: str, placeholder_name: str = "Former Instructor") -> Dict[str, Any]:
+    """
+    Wipe all personal info, credentials, auth tokens, and user-owned records for an
+    instructor with teaching history, freeing the email address for clean re-invites
+    while preserving past class/course FKs intact.
+    """
+    user = await prisma.user.find_unique(where={"id": user_id})
+    user_email = user.email if user else None
+    wallet = await prisma.wallet.find_unique(where={"userId": user_id})
+    counts = await _snapshot_owned_counts(user_id, wallet)
+
+    async with prisma.tx() as tx:
+        await _count_and_purge_owned_rows(tx, user_id, user_email, wallet)
+        await tx.user.update(
+            where={"id": user_id},
+            data={
+                "name": placeholder_name,
+                "email": None,
+                "phone": None,
+                "bio": None,
+                "speciality": None,
+                "avatar": None,
+                "address": None,
+                "gender": None,
+                "dateOfBirth": None,
+                "passwordHash": None,
+                "provider": None,
+                "providerId": None,
+                "lastLoginAt": None,
+                "isActive": False,
+                "isVerified": False,
+            },
+        )
 
     return counts

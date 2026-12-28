@@ -12,8 +12,8 @@ Authentication endpoints:
   POST /reset-password    → validate OTP then apply new password
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from datetime import datetime, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from datetime import datetime, timedelta, timezone
 
 from app.db.db_client import prisma
 from app.core import security
@@ -21,6 +21,8 @@ from app.core.config import settings
 from app.core.email import send_otp_email
 from app.core.service_keys import is_service_account_email
 from app.core.social_auth_service import authenticate_social_user
+from app.core.user_lookup import find_user_by_email_ci
+from prisma.enums import InstructorType, UserRole
 from app.models.auth import (
     LoginRequest, RegisterRequest,
     Token, AccessToken,
@@ -76,37 +78,117 @@ async def register(data: RegisterRequest):
     **dateOfBirth** is optional and accepts only day + month in `DD-MM` format
     (e.g. `"25-12"` for 25th December). The year is never stored.
     """
-    user = await prisma.user.find_unique(where={"email": data.email})
-    if user:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Email already registered"
+    clean_email = str(data.email).strip().lower()
+    active_user, inactive_user = await find_user_by_email_ci(prisma, clean_email)
+    hashed_password = security.get_password_hash(data.password)
+
+    if active_user:
+        if active_user.role == UserRole.USER:
+            if active_user.isVerified:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Email already registered"
+                )
+            user = await prisma.user.update(
+                where={"id": active_user.id},
+                data={
+                    "email": clean_email,
+                    "passwordHash": hashed_password,
+                    "name": data.name,
+                    "phone": data.phone,
+                    "gender": data.gender,
+                    "dateOfBirth": data.dateOfBirth,
+                    "isVerified": False,
+                },
+            )
+        elif active_user.role == UserRole.INSTRUCTOR:
+            now_utc = datetime.now(timezone.utc)
+            if not active_user.passwordHash:
+                update_fields = {
+                    "passwordHash": hashed_password,
+                    "isVerified": False,
+                    "lastLoginAt": now_utc,
+                }
+                if data.name and not active_user.name:
+                    update_fields["name"] = data.name
+                if data.phone and not active_user.phone:
+                    update_fields["phone"] = data.phone
+                if data.gender and not active_user.gender:
+                    update_fields["gender"] = data.gender
+                if data.dateOfBirth and not active_user.dateOfBirth:
+                    update_fields["dateOfBirth"] = data.dateOfBirth
+                user = await prisma.user.update(where={"id": active_user.id}, data=update_fields)
+            elif security.verify_password(data.password, active_user.passwordHash):
+                update_fields = {"lastLoginAt": now_utc}
+                if data.phone and not active_user.phone:
+                    update_fields["phone"] = data.phone
+                if data.gender and not active_user.gender:
+                    update_fields["gender"] = data.gender
+                if data.dateOfBirth and not active_user.dateOfBirth:
+                    update_fields["dateOfBirth"] = data.dateOfBirth
+                user = await prisma.user.update(where={"id": active_user.id}, data=update_fields)
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "An instructor account with this email already exists. "
+                        "Please sign in on the Login screen using your instructor password, "
+                        "or use Forgot Password to set a new one."
+                    ),
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email already registered"
+            )
+    elif inactive_user:
+        user = await prisma.user.update(
+            where={"id": inactive_user.id},
+            data={
+                "email": clean_email,
+                "passwordHash": hashed_password,
+                "name": data.name,
+                "phone": data.phone,
+                "gender": data.gender,
+                "dateOfBirth": data.dateOfBirth,
+                "bio": None,
+                "speciality": None,
+                "avatar": None,
+                "address": None,
+                "provider": None,
+                "providerId": None,
+                "lastLoginAt": None,
+                "role": UserRole.USER,
+                "instructorType": InstructorType.LEAD,
+                "isActive": True,
+                "isVerified": False,
+            },
+        )
+    else:
+        user = await prisma.user.create(
+            data={
+                "email": clean_email,
+                "passwordHash": hashed_password,
+                "name": data.name,
+                "phone": data.phone,
+                "gender": data.gender,
+                "dateOfBirth": data.dateOfBirth,   # DD-MM string or None
+                "isVerified": False,
+            }
         )
 
-    hashed_password = security.get_password_hash(data.password)
-    user = await prisma.user.create(
-        data={
-            "email": data.email,
-            "passwordHash": hashed_password,
-            "name": data.name,
-            "phone": data.phone,
-            "gender": data.gender,
-            "dateOfBirth": data.dateOfBirth,   # DD-MM string or None
-            "isVerified": False,
-        }
-    )
-
+    await prisma.otp.delete_many(where={"email": clean_email, "type": "VERIFICATION"})
     otp_code = security.generate_otp()
     expires_at = datetime.utcnow() + timedelta(minutes=10)
     await prisma.otp.create(
         data={
-            "email": data.email,
+            "email": clean_email,
             "code": otp_code,
             "type": "VERIFICATION",
             "expiresAt": expires_at,
         }
     )
-    send_otp_email(data.email, otp_code, "verification")
+    send_otp_email(clean_email, otp_code, "verification")
     return user
 
 
@@ -115,9 +197,10 @@ async def register(data: RegisterRequest):
 @router.post("/verify-otp", status_code=status.HTTP_200_OK)
 async def verify_otp(data: OTPVerifyRequest):
     """Verify the email OTP and mark the user as verified."""
+    clean_email = str(data.email).strip().lower()
     otp = await prisma.otp.find_first(
         where={
-            "email": data.email,
+            "email": clean_email,
             "code": data.code,
             "type": "VERIFICATION",
             "expiresAt": {"gt": datetime.utcnow()},
@@ -129,9 +212,17 @@ async def verify_otp(data: OTPVerifyRequest):
             detail="Invalid or expired OTP"
         )
 
+    active_user, _ = await find_user_by_email_ci(prisma, clean_email)
+    if not active_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    verify_data = {"isVerified": True}
+    if active_user.role == UserRole.INSTRUCTOR:
+        verify_data["lastLoginAt"] = datetime.now(timezone.utc)
+
     await prisma.user.update(
-        where={"email": data.email},
-        data={"isVerified": True}
+        where={"id": active_user.id},
+        data=verify_data
     )
     await prisma.otp.delete(where={"id": otp.id})
     return {"message": "Email verified successfully"}
@@ -140,19 +231,25 @@ async def verify_otp(data: OTPVerifyRequest):
 # ── Login ─────────────────────────────────────────────────────────────────────
 
 @router.post("/login", response_model=Token)
-async def login(form_data: OAuth2PasswordRequestForm = Depends()):
+async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends()):
     """
     Authenticate with email + password.
     Returns a short-lived access_token and a long-lived refresh_token.
     """
-    user = await prisma.user.find_unique(where={"email": form_data.username})
+    clean_email = str(form_data.username or "").strip().lower()
+    active_user, _ = await find_user_by_email_ci(prisma, clean_email)
+    user = active_user
 
     if not user or not user.passwordHash or not security.verify_password(form_data.password, user.passwordHash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password"
         )
-    if str(getattr(user, "instructorType", "LEAD") or "LEAD") == "DROP_IN":
+    client_app = request.headers.get("X-Client-App", "").strip().lower()
+    if (
+        client_app == "admin-dashboard"
+        and str(getattr(user, "instructorType", "LEAD") or "LEAD") == "DROP_IN"
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Drop-in instructors do not have portal login access"
@@ -169,7 +266,13 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
             detail="Service accounts cannot sign in with a password"
         )
 
-    token_data = {"sub": user.email}
+    if user.role == UserRole.INSTRUCTOR and client_app != "admin-dashboard":
+        user = await prisma.user.update(
+            where={"id": user.id},
+            data={"lastLoginAt": datetime.now(timezone.utc)},
+        )
+
+    token_data = {"sub": user.email, "uid": user.id}
     access_token  = security.create_access_token(data=token_data)
     refresh_token = security.create_refresh_token(data=token_data)
 
@@ -199,6 +302,7 @@ async def refresh_tokens(data: RefreshTokenRequest):
         )
 
     email = payload.get("sub")
+    uid = payload.get("uid")
     if not email:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -221,7 +325,8 @@ async def refresh_tokens(data: RefreshTokenRequest):
         )
 
     user = await prisma.user.find_unique(where={"email": email})
-    if not user or not user.isActive:
+    if not user or not user.isActive or (uid and user.id != uid):
+        await _revoke_all_refresh_tokens(email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or deactivated"
@@ -229,7 +334,7 @@ async def refresh_tokens(data: RefreshTokenRequest):
 
     await prisma.otp.delete(where={"id": db_token.id})
 
-    token_data    = {"sub": email}
+    token_data    = {"sub": user.email, "uid": user.id}
     access_token  = security.create_access_token(data=token_data)
     refresh_token = security.create_refresh_token(data=token_data)
     await _store_refresh_token(email, refresh_token)
@@ -291,7 +396,7 @@ async def forgot_password(data: PasswordResetRequest):
     - Always returns 200 (generic message) to avoid user enumeration.
     """
     user = await prisma.user.find_unique(where={"email": data.email})
-    if not user or is_service_account_email(user.email) or str(getattr(user, "instructorType", "LEAD") or "LEAD") == "DROP_IN":
+    if not user or is_service_account_email(user.email):
         # Return a generic 200 to avoid leaking whether an email exists
         # (service accounts never get password-reset codes)
         return {"message": "If that email is registered, a password-reset code has been sent."}
@@ -378,7 +483,7 @@ async def _issue_social_tokens(provider: str, data: SocialAuthRequest) -> Social
         fallback_email=str(data.email) if data.email else None,
         phone=data.phone,
     )
-    token_data = {"sub": user.email}
+    token_data = {"sub": user.email, "uid": user.id}
     access_token = security.create_access_token(data=token_data)
     refresh_token = security.create_refresh_token(data=token_data)
     await _store_refresh_token(user.email, refresh_token)

@@ -199,15 +199,20 @@ class PackagePaymentService:
           - The idempotency check (log.status == "SUCCESS") already prevents
             double-activation on repeated webhook deliveries.
         """
-        log = await prisma.paymentlog.find_first(
-            where={"referenceId": reference_id, "module": "PACKAGE"}
+        from app.core.payment_guards import claim_gateway_payment_log
+
+        log = await claim_gateway_payment_log(
+            module="PACKAGE",
+            reference_id=reference_id,
+            invoice_id=invoice_id,
         )
         if not log:
-            logger.error("Package payment log not found: ref=%s", reference_id)
             return
 
-        if log.status == "SUCCESS":
-            logger.info("Package already activated for ref=%s — skipping", reference_id)
+        # Safety check: if a membership already exists for this paymentLogId, never create a duplicate
+        existing_membership = await prisma.membership.find_first(where={"paymentLogId": log.id})
+        if existing_membership:
+            logger.info("Package membership already exists for paymentLogId=%s — skipping", log.id)
             return
 
         # gatewayResponse may be a dict (Prisma returns parsed Json) or a JSON string
@@ -224,20 +229,21 @@ class PackagePaymentService:
         auto_renew = gateway_meta.get("auto_renew", False) if isinstance(gateway_meta, dict) else False
 
         if not package_id:
+            await prisma.paymentlog.update(where={"id": log.id}, data={"status": "PENDING"})
             logger.error("No package_id in gateway metadata for ref=%s", reference_id)
             return
 
         package = await prisma.package.find_unique(where={"id": package_id})
         if not package:
+            await prisma.paymentlog.update(where={"id": log.id}, data={"status": "PENDING"})
             logger.error("Package not found: %s", package_id)
             return
 
-        membership = await _activate_package_membership(user_id, package, "GATEWAY", log.id, auto_renew)
-
-        await prisma.paymentlog.update(
-            where={"id": log.id},
-            data={"status": "SUCCESS", "gatewayPaymentId": invoice_id},
-        )
+        try:
+            membership = await _activate_package_membership(user_id, package, "GATEWAY", log.id, auto_renew)
+        except Exception:
+            await prisma.paymentlog.update(where={"id": log.id}, data={"status": "PENDING"})
+            raise
 
         logger.info("Package gateway activated: user=%s membership=%s ref=%s", user_id, membership.id, reference_id)
 

@@ -1127,27 +1127,32 @@ class PackageService:
     # ============================================
 
     @staticmethod
-    async def decrement_session_for_user(user_id: str, class_id: str) -> None:
+    async def decrement_session_for_user(
+        user_id: str,
+        class_id: str,
+        membership_id: Optional[str] = None,
+    ) -> None:
         """
         Decrement the sessions remaining for the user's active package that
-        covers the given class.
-
-        Called by booking_payment_service after confirming a FREE (0 QAR)
-        class booking that is covered by an active package.
+        covers the given class (targeting `membership_id` strictly when given).
 
         Uses Membership.progress as the sessions-used counter.
         Only decrements if the package has a finite numberOfSessions set.
         """
         _now = now_utc()
 
-        # Find the user's active package-backed memberships
+        where_clause: Dict[str, Any] = {
+            "userId": user_id,
+            "isPaid": True,
+            "status": "ACTIVE",
+            "endDate": {"gt": _now},
+        }
+        if membership_id:
+            where_clause["id"] = membership_id
+
+        # Find the matching active package-backed membership(s)
         active_memberships = await prisma.membership.find_many(
-            where={
-                "userId": user_id,
-                "isPaid": True,
-                "status": "ACTIVE",
-                "endDate": {"gt": _now},
-            },
+            where=where_clause,
             order={"enrolledAt": "desc"}
         )
 
