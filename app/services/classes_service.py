@@ -321,6 +321,18 @@ class ClassesService:
 
         return result
 
+    @staticmethod
+    def _reconcile_available_seat(
+        raw_available: Optional[int],
+        max_participants: Optional[int],
+        booked_seats: int,
+    ) -> int:
+        max_p = max(0, int(max_participants or 0))
+        remaining_capacity = max(0, max_p - max(0, int(booked_seats or 0)))
+        if raw_available is None:
+            return remaining_capacity
+        return max(0, min(int(raw_available), remaining_capacity))
+
     # ============================================
     # CREATE CLASS
     # ============================================
@@ -345,6 +357,11 @@ class ClassesService:
 
         # Build create payload — connect instructor via relation
         class_data = data.model_dump(exclude_none=True)
+        class_data["availableSeat"] = ClassesService._reconcile_available_seat(
+            class_data.get("availableSeat"),
+            class_data.get("maxParticipants"),
+            booked_seats=0,
+        )
         # Auto-generate map link from location if none was provided
         class_data["locationMapLink"] = resolve_map_link(
             class_data["location"], class_data.get("locationMapLink")
@@ -420,8 +437,15 @@ class ClassesService:
                     is_free=bool(class_obj.isFree),
                 )
 
+        reconciled_available = ClassesService._reconcile_available_seat(
+            class_obj.availableSeat,
+            class_obj.maxParticipants,
+            booked_seats,
+        )
+
         response_data = {
             **class_obj.model_dump(),
+            "availableSeat":      reconciled_available,
             "bookedSeats":        booked_seats,
             "instructor":         instructor_info,
             "effectivePrice":     effective_price,
@@ -526,6 +550,11 @@ class ClassesService:
                 "avatar": cls.instructor.avatar,
             }
             cls_dict = cls.model_dump(exclude={"instructor", "bookings"})
+            cls_dict["availableSeat"] = ClassesService._reconcile_available_seat(
+                cls.availableSeat,
+                cls.maxParticipants,
+                booked_seats,
+            )
 
             # Attach personalised pricing for USER callers
             effective_price: Optional[float] = None
@@ -586,6 +615,32 @@ class ClassesService:
                 raise HTTPException(status_code=400, detail="Selected user is not an instructor")
 
         update_data = data.model_dump(exclude_unset=True, exclude_none=True)
+
+        booked_seats = await prisma.booking.count(
+            where={
+                "classId": class_id,
+                "status": {"in": [BookingStatus.CONFIRMED, BookingStatus.ATTENDED]},
+            }
+        )
+        target_max = update_data.get("maxParticipants", cls.maxParticipants)
+        max_remaining = max(0, int(target_max or 0) - booked_seats)
+
+        if "maxParticipants" in update_data and update_data["maxParticipants"] != cls.maxParticipants:
+            # If caller changed Total seat without explicitly adjusting Available seat,
+            # recalculate remaining seats from the new capacity minus active bookings.
+            incoming_avail = update_data.get("availableSeat")
+            if incoming_avail is None or incoming_avail == cls.availableSeat:
+                update_data["availableSeat"] = max_remaining
+            else:
+                update_data["availableSeat"] = ClassesService._reconcile_available_seat(
+                    incoming_avail, target_max, booked_seats
+                )
+        elif "availableSeat" in update_data:
+            update_data["availableSeat"] = ClassesService._reconcile_available_seat(
+                update_data["availableSeat"], target_max, booked_seats
+            )
+        elif cls.availableSeat is not None and cls.availableSeat > max_remaining:
+            update_data["availableSeat"] = max_remaining
 
         # If location or map link is being updated, re-resolve the map link
         if "location" in update_data or "locationMapLink" in update_data:

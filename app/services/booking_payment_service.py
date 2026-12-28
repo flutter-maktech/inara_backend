@@ -492,20 +492,28 @@ class BookingPaymentService:
             },
         )
 
-        # Release seat on the appropriate entity
+        # Release seat on the appropriate entity (clamped to maxParticipants)
         if booking.classId:
             cls = await prisma.classes.find_unique(where={"id": booking.classId})
             if cls and cls.availableSeat is not None:
+                restored_avail = cls.availableSeat + 1
+                max_participants = getattr(cls, "maxParticipants", None)
+                if max_participants is not None:
+                    restored_avail = min(restored_avail, max_participants)
                 await prisma.classes.update(
                     where={"id": cls.id},
-                    data={"availableSeat": cls.availableSeat + 1},
+                    data={"availableSeat": restored_avail},
                 )
         elif booking.courseId:
             course = await prisma.course.find_unique(where={"id": booking.courseId})
             if course and course.availableSeat is not None:
+                restored_avail = course.availableSeat + 1
+                max_participants = getattr(course, "maxParticipants", None)
+                if max_participants is not None:
+                    restored_avail = min(restored_avail, max_participants)
                 await prisma.course.update(
                     where={"id": course.id},
-                    data={"availableSeat": course.availableSeat + 1},
+                    data={"availableSeat": restored_avail},
                 )
 
         session_restored = False
