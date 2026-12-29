@@ -625,17 +625,7 @@ class ClassesService:
         target_max = update_data.get("maxParticipants", cls.maxParticipants)
         max_remaining = max(0, int(target_max or 0) - booked_seats)
 
-        if "maxParticipants" in update_data and update_data["maxParticipants"] != cls.maxParticipants:
-            # If caller changed Total seat without explicitly adjusting Available seat,
-            # recalculate remaining seats from the new capacity minus active bookings.
-            incoming_avail = update_data.get("availableSeat")
-            if incoming_avail is None or incoming_avail == cls.availableSeat:
-                update_data["availableSeat"] = max_remaining
-            else:
-                update_data["availableSeat"] = ClassesService._reconcile_available_seat(
-                    incoming_avail, target_max, booked_seats
-                )
-        elif "availableSeat" in update_data:
+        if "availableSeat" in update_data:
             update_data["availableSeat"] = ClassesService._reconcile_available_seat(
                 update_data["availableSeat"], target_max, booked_seats
             )
