@@ -43,7 +43,7 @@ Postgres handles them automatically.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from app.db.db_client import prisma
 
@@ -56,11 +56,15 @@ async def _count_and_purge_owned_rows(tx: Any, user_id: str, user_email: Optiona
     await tx.booking.delete_many(where={"userId": user_id})
     await tx.membership.delete_many(where={"userId": user_id})
     await tx.cartitem.delete_many(where={"userId": user_id})
+    user_orders = await tx.order.find_many(where={"userId": user_id})
+    if user_orders:
+        await tx.orderitem.delete_many(where={"orderId": {"in": [o.id for o in user_orders]}})
     await tx.order.delete_many(where={"userId": user_id})
     await tx.paymentlog.delete_many(where={"userId": user_id})
     await tx.review.delete_many(where={"userId": user_id})
     await tx.wishlist.delete_many(where={"userId": user_id})
     await tx.notification.delete_many(where={"userId": user_id})
+    await tx.devicetoken.delete_many(where={"userId": user_id})
     if user_email:
         await tx.otp.delete_many(where={"email": user_email})
         await tx.invitation.delete_many(where={"email": user_email})

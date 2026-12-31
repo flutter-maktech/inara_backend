@@ -269,15 +269,25 @@ class TestInviteBrandingEmailAndMandatoryFields(unittest.IsolatedAsyncioTestCase
             "app.services.member_service.purge_and_delete_user",
             new_callable=AsyncMock,
             return_value={"bookingsRemoved": 2},
-        ) as mock_purge:
+        ) as mock_purge, patch(
+            "app.services.member_service.anonymize_and_wipe_user",
+            new_callable=AsyncMock,
+            return_value={"bookingsRemoved": 1},
+        ) as mock_wipe:
             prisma_mock.user = SimpleNamespace(
-                find_unique=AsyncMock(side_effect=[admin_caller, target_member])
+                find_unique=AsyncMock(side_effect=[admin_caller, target_member, admin_caller, target_member])
             )
+            prisma_mock.classes = SimpleNamespace(count=AsyncMock(side_effect=[0, 2]))
+            prisma_mock.course = SimpleNamespace(count=AsyncMock(side_effect=[0, 0]))
             res = await MemberService.delete_member("admin_1", "member_1")
 
-        mock_purge.assert_awaited_once_with("member_1")
-        self.assertEqual(res["memberId"], "member_1")
-        self.assertEqual(res["message"], "Member account deleted successfully")
+            mock_purge.assert_awaited_once_with("member_1")
+            self.assertEqual(res["memberId"], "member_1")
+            self.assertEqual(res["message"], "Member account deleted successfully")
+
+            res_former = await MemberService.delete_member("admin_1", "member_1")
+            mock_wipe.assert_awaited_once_with("member_1")
+            self.assertEqual(res_former["action"], "anonymize_wipe")
 
     async def test_member_brief_includes_bio_and_patch_can_clear_bio(self):
         from app.api.v1.dependencies import get_current_active_user

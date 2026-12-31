@@ -1,8 +1,10 @@
 from contextlib import asynccontextmanager
 from datetime import datetime
+import logging
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from app.core.config import settings as app_settings
 from app.db.db_client import connect_db, disconnect_db
@@ -42,6 +44,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logging.getLogger("inara.api").exception(
+        "Unhandled error on %s %s: %s", request.method, request.url.path, exc
+    )
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 # Public static assets (studio logo for emails and web invitation pages)
 _STATIC_DIR = Path(__file__).resolve().parent / "static"

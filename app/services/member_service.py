@@ -13,7 +13,7 @@ from fastapi import HTTPException, status
 
 from app.db.db_client import prisma
 from app.core import security
-from app.core.account_deletion_service import purge_and_delete_user
+from app.core.account_deletion_service import anonymize_and_wipe_user, purge_and_delete_user
 from app.core.branding import (
     BRAND_BORDER,
     BRAND_CREAM,
@@ -800,6 +800,20 @@ class MemberService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="You cannot delete your own account"
             )
+
+        # If this member previously taught classes or courses (for example after
+        # removing them via Keep Member Account), classes/courses retain an
+        # ON DELETE RESTRICT FK to users.id. Anonymize & wipe personal/member data
+        # so past studio class/course history remains intact and email is freed.
+        taught_classes = await prisma.classes.count(where={"instructorId": member_id})
+        taught_courses = await prisma.course.count(where={"instructorId": member_id})
+        if taught_classes > 0 or taught_courses > 0:
+            await anonymize_and_wipe_user(member_id)
+            return {
+                "message": "Member account wiped and removed successfully",
+                "memberId": member_id,
+                "action": "anonymize_wipe",
+            }
 
         await purge_and_delete_user(member_id)
         return {"message": "Member account deleted successfully", "memberId": member_id}
