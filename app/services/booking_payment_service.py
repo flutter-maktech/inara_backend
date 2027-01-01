@@ -634,20 +634,91 @@ class BookingPaymentService:
 
             # GATEWAY refund — prefer exact paymentLogId linked to this booking
             gateway_log = funding_log
-            if gateway_log is None or not getattr(gateway_log, "gatewayPaymentId", None):
+            if gateway_log is None or (
+                not getattr(gateway_log, "gatewayPaymentId", None)
+                and not getattr(gateway_log, "gatewayInvoiceId", None)
+            ):
                 gateway_log = await prisma.paymentlog.find_first(
                     where={"module": "BOOKING", "userId": user_id, "status": "SUCCESS"},
                     order={"createdAt": "desc"},
                 )
 
             gateway_payment_id = getattr(gateway_log, "gatewayPaymentId", None) if gateway_log else None
-            if gateway_payment_id:
+            gateway_invoice_id = getattr(gateway_log, "gatewayInvoiceId", None) if gateway_log else None
+
+            target_key = str(gateway_payment_id).strip() if gateway_payment_id else ""
+            target_key_type = "PaymentId"
+
+            # Legacy/webhook-first logs may have stored the short InvoiceId (<= 12 digits)
+            # in gatewayPaymentId when TransactionStatus was "Succss" or missing.
+            looks_like_invoice = (
+                (not target_key and bool(gateway_invoice_id))
+                or (bool(target_key) and bool(gateway_invoice_id) and target_key == str(gateway_invoice_id).strip())
+                or (bool(target_key) and target_key.isdigit() and len(target_key) <= 12)
+            )
+            if looks_like_invoice:
+                lookup_invoice = str(gateway_invoice_id or target_key).strip()
+                resolved_pid = ""
                 try:
-                    await PaymentService.make_refund(
-                        payment_id=gateway_payment_id,
-                        amount=refund_amount,
-                        reason=reason,
+                    verified = await PaymentService.verify_payment(
+                        key=lookup_invoice,
+                        key_type="InvoiceId",
                     )
+                    candidate = str(verified.get("payment_id") or "").strip()
+                    if candidate and candidate != lookup_invoice:
+                        resolved_pid = candidate
+                except Exception as verify_exc:
+                    logger.warning(
+                        "Failed resolving PaymentId from InvoiceId=%s for booking=%s: %s",
+                        lookup_invoice, booking_id, verify_exc,
+                    )
+
+                if resolved_pid:
+                    target_key = resolved_pid
+                    target_key_type = "PaymentId"
+                    if gateway_log and getattr(gateway_log, "id", None):
+                        try:
+                            await prisma.paymentlog.update(
+                                where={"id": gateway_log.id},
+                                data={"gatewayPaymentId": resolved_pid},
+                            )
+                        except Exception:
+                            pass
+                else:
+                    target_key = lookup_invoice
+                    target_key_type = "InvoiceId"
+
+            if target_key:
+                try:
+                    try:
+                        if target_key_type == "PaymentId":
+                            await PaymentService.make_refund(
+                                payment_id=target_key,
+                                amount=refund_amount,
+                                reason=reason,
+                            )
+                        else:
+                            await PaymentService.make_refund(
+                                payment_id=target_key,
+                                amount=refund_amount,
+                                reason=reason,
+                                key_type="InvoiceId",
+                            )
+                    except ValueError as first_exc:
+                        if (
+                            target_key_type == "PaymentId"
+                            and gateway_invoice_id
+                            and "invalid data" in str(first_exc).lower()
+                        ):
+                            await PaymentService.make_refund(
+                                payment_id=str(gateway_invoice_id).strip(),
+                                amount=refund_amount,
+                                reason=reason,
+                                key_type="InvoiceId",
+                            )
+                        else:
+                            raise
+
                     if gateway_log and getattr(gateway_log, "id", None):
                         try:
                             await prisma.paymentlog.update(

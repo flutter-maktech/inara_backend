@@ -3,7 +3,7 @@ import os
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import HTTPException
 
 backend_dir = os.path.dirname(os.path.abspath(__file__))
@@ -212,6 +212,156 @@ class TestClassCancelAndRefunds(unittest.IsolatedAsyncioTestCase):
             stats = await InstructorService._compute_instructor_stats("inst_1")
 
         self.assertEqual(stats["total_students"], 1)
+
+    @staticmethod
+    def _mock_httpx_client(response):
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.post = AsyncMock(return_value=response)
+        return client
+
+    async def test_verify_payment_extracts_payment_id_for_succss_typo(self):
+        from app.core.payment_service import PaymentService
+
+        mock_resp = SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "IsSuccess": True,
+                "Data": {
+                    "InvoiceId": 15438615,
+                    "InvoiceStatus": "Paid",
+                    "InvoiceValue": 90.0,
+                    "InvoiceCurrencyIso": "QAR",
+                    "CustomerReference": "BOOKING-TEST123",
+                    "InvoiceTransactions": [
+                        {
+                            "PaymentId": "07076740103349125372",
+                            "TransactionStatus": "Succss",
+                        }
+                    ],
+                },
+            },
+        )
+        fake_client = self._mock_httpx_client(mock_resp)
+
+        with patch("app.core.payment_service.httpx.AsyncClient", return_value=fake_client):
+            res = await PaymentService.verify_payment(key="15438615", key_type="InvoiceId")
+
+        self.assertTrue(res["is_paid"])
+        self.assertEqual(res["invoice_id"], "15438615")
+        self.assertEqual(res["payment_id"], "07076740103349125372")
+
+    async def test_make_refund_omits_supplier_field_and_surfaces_validation_errors(self):
+        from app.core.payment_service import PaymentService
+
+        mock_resp = SimpleNamespace(
+            status_code=400,
+            json=lambda: {
+                "IsSuccess": False,
+                "Message": "Invalid data",
+                "ValidationErrors": [{"Name": "Key", "Error": "Invalid PaymentId"}],
+            },
+        )
+        fake_client = self._mock_httpx_client(mock_resp)
+
+        with patch("app.core.payment_service.httpx.AsyncClient", return_value=fake_client):
+            with self.assertRaises(ValueError) as ctx:
+                await PaymentService.make_refund(
+                    payment_id="15438615",
+                    amount=50.0,
+                    reason="Class cancelled",
+                    key_type="InvoiceId",
+                )
+
+        sent_payload = fake_client.post.call_args.kwargs["json"]
+        self.assertNotIn("AmountDeductedFromSupplier", sent_payload)
+        self.assertEqual(sent_payload["KeyType"], "InvoiceId")
+        self.assertIn("Invalid PaymentId", str(ctx.exception))
+
+    async def test_refund_booking_resolves_short_invoice_id_before_make_refund(self):
+        booking = SimpleNamespace(
+            id="bkg_short_1",
+            userId="user_1",
+            amountPaid=100.0,
+            paymentMethod="GATEWAY",
+            paymentLogId="plog_short",
+        )
+        short_log = SimpleNamespace(
+            id="plog_short",
+            gatewayPaymentId="15438615",
+            gatewayInvoiceId="15438615",
+        )
+
+        with patch("app.services.booking_payment_service.prisma") as prisma_mock, patch(
+            "app.services.booking_payment_service.PaymentService.verify_payment",
+            new_callable=AsyncMock,
+            return_value={"payment_id": "07076740103349125372"},
+        ) as mock_verify, patch(
+            "app.services.booking_payment_service.PaymentService.make_refund",
+            new_callable=AsyncMock,
+            return_value={"refund_status": "Refunded"},
+        ) as mock_refund:
+            prisma_mock.paymentlog = SimpleNamespace(
+                find_unique=AsyncMock(return_value=short_log),
+                update=AsyncMock(),
+            )
+            msg, restored, channel = await BookingPaymentService.refund_booking(
+                booking=booking,
+                title="Inara Flow",
+                reason="Class cancelled",
+            )
+
+        self.assertEqual(channel, "gateway")
+        self.assertFalse(restored)
+        self.assertIn("original payment method", msg)
+        mock_verify.assert_awaited_once_with(key="15438615", key_type="InvoiceId")
+        mock_refund.assert_awaited_once_with(
+            payment_id="07076740103349125372",
+            amount=100.0,
+            reason="Class cancelled",
+        )
+
+    async def test_refund_booking_falls_back_to_invoice_keytype_when_no_payment_id_resolved(self):
+        booking = SimpleNamespace(
+            id="bkg_short_2",
+            userId="user_1",
+            amountPaid=85.0,
+            paymentMethod="GATEWAY",
+            paymentLogId="plog_short_2",
+        )
+        short_log = SimpleNamespace(
+            id="plog_short_2",
+            gatewayPaymentId="15438615",
+            gatewayInvoiceId=None,
+        )
+
+        with patch("app.services.booking_payment_service.prisma") as prisma_mock, patch(
+            "app.services.booking_payment_service.PaymentService.verify_payment",
+            new_callable=AsyncMock,
+            return_value={"payment_id": ""},
+        ), patch(
+            "app.services.booking_payment_service.PaymentService.make_refund",
+            new_callable=AsyncMock,
+            return_value={"refund_status": "Refunded"},
+        ) as mock_refund:
+            prisma_mock.paymentlog = SimpleNamespace(
+                find_unique=AsyncMock(return_value=short_log),
+                update=AsyncMock(),
+            )
+            msg, restored, channel = await BookingPaymentService.refund_booking(
+                booking=booking,
+                title="Inara Course",
+                reason="Course cancelled",
+            )
+
+        self.assertEqual(channel, "gateway")
+        mock_refund.assert_awaited_once_with(
+            payment_id="15438615",
+            amount=85.0,
+            reason="Course cancelled",
+            key_type="InvoiceId",
+        )
 
 
 if __name__ == "__main__":

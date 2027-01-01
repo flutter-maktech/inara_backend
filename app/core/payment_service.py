@@ -242,17 +242,12 @@ class PaymentService:
         invoice_status: str = invoice_data.get("InvoiceStatus", "")
         is_paid = invoice_status.lower() == "paid"
 
-        # Extract the successful transaction's PaymentId from InvoiceTransactions.
-        # This long PaymentId is required for MakeRefund calls.
-        payment_id = ""
-        transactions = invoice_data.get("InvoiceTransactions") or []
-        for txn in transactions:
-            if txn.get("TransactionStatus", "").lower() == "success":
-                payment_id = str(txn.get("PaymentId", ""))
-                break
-        # Fallback: when queried by PaymentId, use the key itself
-        if not payment_id and key_type == "PaymentId":
-            payment_id = key
+        payment_id = PaymentService._extract_payment_id(
+            invoice_data=invoice_data,
+            key=key,
+            key_type=key_type,
+            is_paid=is_paid,
+        )
 
         return {
             "is_paid": is_paid,
@@ -265,6 +260,40 @@ class PaymentService:
             "raw": invoice_data,
         }
 
+    @staticmethod
+    def _extract_payment_id(
+        invoice_data: dict[str, Any],
+        key: str,
+        key_type: str,
+        *,
+        is_paid: bool = False,
+    ) -> str:
+        """
+        Extract the successful transaction's PaymentId from InvoiceTransactions.
+
+        MyFatoorah V2 returns "Success" or the legacy typo "Succss" in
+        TransactionStatus depending on the channel. Prefer explicit success
+        statuses, then fall back to an error-free transaction when paid, or
+        the lookup key itself when queried by PaymentId.
+        """
+        success_statuses = {"success", "succss", "paid", "captured"}
+        transactions = invoice_data.get("InvoiceTransactions") or []
+        for txn in transactions:
+            txn_status = str(txn.get("TransactionStatus") or "").strip().lower()
+            pid = str(txn.get("PaymentId") or "").strip()
+            if pid and txn_status in success_statuses:
+                return pid
+
+        if is_paid:
+            for txn in transactions:
+                pid = str(txn.get("PaymentId") or "").strip()
+                if pid and not txn.get("Error"):
+                    return pid
+
+        if key_type == "PaymentId":
+            return str(key or "").strip()
+        return ""
+
     # ── Refund ────────────────────────────────────────────────────────────────
 
     @staticmethod
@@ -273,27 +302,29 @@ class PaymentService:
         amount: float,
         reason: str = "Customer request",
         comment: str = "",
+        key_type: str = "PaymentId",
     ) -> dict[str, Any]:
         """
-        Call MyFatoorah MakeRefund for the given PaymentId.
+        Call MyFatoorah MakeRefund for the given PaymentId or InvoiceId.
 
-        payment_id  : The long PaymentId from InvoiceTransactions.
-                      NOT the short InvoiceId.
+        payment_id  : Typically the long PaymentId from InvoiceTransactions,
+                      or an InvoiceId when key_type="InvoiceId".
         amount      : Amount to refund (partial refund supported).
+        key_type    : "PaymentId" (default) or "InvoiceId".
 
         Returns:
           - success      : bool
           - refund_status: str
           - raw          : dict
         """
+        safe_comment = (comment or reason or "Customer request").strip()[:200]
         payload = {
-            "Key": payment_id,
-            "KeyType": "PaymentId",
+            "Key": str(payment_id).strip(),
+            "KeyType": key_type,
             "RefundChargeOnCustomer": False,
             "ServiceChargeOnCustomer": False,
-            "Amount": round(amount, 2),
-            "Comment": comment or reason,
-            "AmountDeductedFromSupplier": 0,
+            "Amount": round(float(amount), 2),
+            "Comment": safe_comment,
         }
 
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
@@ -303,12 +334,24 @@ class PaymentService:
                 headers=_HEADERS,
             )
 
-        data = resp.json()
+        try:
+            data = resp.json()
+        except ValueError:
+            logger.error(
+                "MyFatoorah MakeRefund non-JSON response: status=%s keyType=%s key=%s body=%s",
+                resp.status_code, key_type, payment_id, resp.text[:300],
+            )
+            raise ValueError(f"Refund HTTP {resp.status_code}: {resp.text[:200]}")
 
         if not data.get("IsSuccess"):
             message = data.get("Message", "Refund failed")
-            logger.error("MyFatoorah MakeRefund failed: %s | paymentId=%s", message, payment_id)
-            raise ValueError(f"Refund error: {message}")
+            validation_errors = data.get("ValidationErrors") or []
+            detail = f"{message} ({validation_errors})" if validation_errors else message
+            logger.error(
+                "MyFatoorah MakeRefund failed: status=%s keyType=%s key=%s msg=%s validationErrors=%s",
+                resp.status_code, key_type, payment_id, message, validation_errors,
+            )
+            raise ValueError(f"Refund error: {detail}")
 
         refund_data = data.get("Data", {})
         return {
