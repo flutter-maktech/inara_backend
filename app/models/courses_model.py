@@ -142,6 +142,9 @@ class CancelCourse(BaseModel):
     reason: str
     notifyParticipants: bool = True
     refundPolicy: Optional[str] = "full"   # full | partial | none
+    sendViaApp: bool = True
+    sendViaWhatsApp: bool = False
+    sendViaBoth: bool = False
 
 
 # ============================================

@@ -355,6 +355,11 @@ class CoursesService:
         from app.services.booking_payment_service import BookingPaymentService
 
         should_refund = str(data.refundPolicy or "full").strip().lower() != "none"
+        use_app, use_whatsapp = resolve_channels(
+            send_via_app=data.sendViaApp,
+            send_via_whatsapp=data.sendViaWhatsApp,
+            send_via_both=data.sendViaBoth,
+        )
         refunded_count = 0
         notifications_sent = 0
 
@@ -385,15 +390,15 @@ class CoursesService:
                 except Exception:
                     refund_note = " If a refund applies, our studio team will process it shortly."
 
-            if data.notifyParticipants and getattr(booking, "user", None):
+            if data.notifyParticipants and (use_app or use_whatsapp) and getattr(booking, "user", None):
                 msg = f"Course '{course.title}' has been cancelled. Reason: {data.reason}.{refund_note}"
                 await dispatch_push_notification(
                     users=[booking.user],
                     title="Course Cancelled",
                     message=msg,
                     notification_type="WARNING",
-                    send_via_app=True,
-                    send_via_whatsapp=True,
+                    send_via_app=use_app,
+                    send_via_whatsapp=use_whatsapp,
                 )
                 notifications_sent += 1
 

@@ -178,8 +178,9 @@ class WalletService:
         )
 
         # Mark the PaymentLog as SUCCESS and store the resolved PaymentId
+        # (never overwrite an already-REFUNDED log if a refund webhook arrives)
         log = await prisma.paymentlog.find_first(where={"referenceId": reference_id})
-        if log:
+        if log and getattr(log, "status", None) != "REFUNDED":
             await prisma.paymentlog.update(
                 where={"id": log.id},
                 data={"status": "SUCCESS", "gatewayPaymentId": invoice_id},

@@ -559,7 +559,8 @@ class BookingPaymentService:
             "cancellation_rule": (
                 f"Cancellations made within {CANCELLATION_WINDOW_HOURS} hours of the start time "
                 "are non-refundable. Cancellations made earlier receive a full refund to your "
-                "wallet, or — if paid using a package — the session is returned to that package."
+                "original payment method (card or wallet), or — if paid using a package — the "
+                "session is returned to that package."
             ),
         }
 
@@ -734,25 +735,29 @@ class BookingPaymentService:
                     )
                 except ValueError as exc:
                     logger.error("Gateway refund failed for booking %s: %s", booking_id, exc)
-                    await WalletService.refund_to_wallet(
-                        user_id=user_id,
-                        amount=refund_amount,
-                        description=f"Refund (gateway fallback): {title}",
-                        reference_id=booking_id,
-                    )
+                    if gateway_log and getattr(gateway_log, "id", None):
+                        try:
+                            await prisma.paymentlog.update(
+                                where={"id": gateway_log.id},
+                                data={"errorMessage": str(exc)[:500]},
+                            )
+                        except Exception:
+                            pass
                     return (
-                        f"QAR {refund_amount:.2f} refunded to your wallet (gateway refund unavailable).",
+                        f"Automatic card refund of QAR {refund_amount:.2f} could not be completed by the payment gateway. Please contact the studio team for a manual card refund.",
                         False,
-                        "wallet_fallback",
+                        None,
                     )
 
-            await WalletService.refund_to_wallet(
-                user_id=user_id,
-                amount=refund_amount,
-                description=f"Refund: {title}",
-                reference_id=booking_id,
+            logger.error(
+                "Gateway refund missing gateway reference for booking %s (user=%s); refusing automatic wallet credit",
+                booking_id, user_id,
             )
-            return f"QAR {refund_amount:.2f} refunded to your wallet.", False, "wallet_fallback"
+            return (
+                f"Automatic card refund of QAR {refund_amount:.2f} could not be initiated because the gateway payment reference was unavailable. Please contact the studio team for a manual card refund.",
+                False,
+                None,
+            )
 
         return (
             f"'{title}' was cancelled. No payment was made for this booking, so there is nothing to refund.",

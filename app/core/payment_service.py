@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import secrets
 import string
@@ -348,12 +349,18 @@ class PaymentService:
             validation_errors = data.get("ValidationErrors") or []
             detail = f"{message} ({validation_errors})" if validation_errors else message
             logger.error(
-                "MyFatoorah MakeRefund failed: status=%s keyType=%s key=%s msg=%s validationErrors=%s",
+                "MyFatoorah MakeRefund failed: status=%s keyType=%s key=%s msg=%s validationErrors=%s raw=%s",
                 resp.status_code, key_type, payment_id, message, validation_errors,
+                json.dumps(data, ensure_ascii=False),
             )
             raise ValueError(f"Refund error: {detail}")
 
         refund_data = data.get("Data", {})
+        logger.info(
+            "MyFatoorah MakeRefund succeeded: status=%s keyType=%s key=%s refundId=%s refundStatus=%s",
+            resp.status_code, key_type, payment_id,
+            refund_data.get("RefundId"), refund_data.get("RefundStatus", "Refunded"),
+        )
         return {
             "success": True,
             "refund_status": refund_data.get("RefundStatus", "Refunded"),

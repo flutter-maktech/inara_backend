@@ -717,6 +717,11 @@ class ClassesService:
         from app.services.booking_payment_service import BookingPaymentService
 
         should_refund = str(data.refundPolicy or "full").strip().lower() != "none"
+        use_app, use_whatsapp = resolve_channels(
+            send_via_app=data.sendViaApp,
+            send_via_whatsapp=data.sendViaWhatsApp,
+            send_via_both=data.sendViaBoth,
+        )
         active_bookings = [
             b for b in cls.bookings
             if b.status in [BookingStatus.CONFIRMED, BookingStatus.PENDING]
@@ -757,7 +762,7 @@ class ClassesService:
                         booking.id, data.classId, exc,
                     )
 
-            if data.notifyParticipants:
+            if data.notifyParticipants and (use_app or use_whatsapp):
                 user = await prisma.user.find_unique(where={"id": booking.userId})
                 if user:
                     msg = f"Class '{cls.title}' has been cancelled. Reason: {data.reason}.{refund_note}"
@@ -766,8 +771,8 @@ class ClassesService:
                         title="Class Cancelled",
                         message=msg,
                         notification_type="WARNING",
-                        send_via_app=True,
-                        send_via_whatsapp=True,
+                        send_via_app=use_app,
+                        send_via_whatsapp=use_whatsapp,
                     )
                     notifications_sent += 1
 

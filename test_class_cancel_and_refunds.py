@@ -363,6 +363,179 @@ class TestClassCancelAndRefunds(unittest.IsolatedAsyncioTestCase):
             key_type="InvoiceId",
         )
 
+    async def test_gateway_refund_failure_never_credits_wallet(self):
+        booking = SimpleNamespace(
+            id="bkg_fail_1",
+            userId="user_1",
+            amountPaid=90.0,
+            paymentMethod="GATEWAY",
+            paymentLogId="plog_fail_1",
+        )
+        log = SimpleNamespace(
+            id="plog_fail_1",
+            gatewayPaymentId="07076740103349125372",
+            gatewayInvoiceId="15438615",
+        )
+
+        with patch("app.services.booking_payment_service.prisma") as prisma_mock, patch(
+            "app.services.booking_payment_service.PaymentService.make_refund",
+            new_callable=AsyncMock,
+            side_effect=ValueError("Refund error: Gateway disabled"),
+        ), patch(
+            "app.services.booking_payment_service.WalletService.refund_to_wallet",
+            new_callable=AsyncMock,
+        ) as mock_wallet_refund:
+            prisma_mock.paymentlog = SimpleNamespace(
+                find_unique=AsyncMock(return_value=log),
+                update=AsyncMock(),
+            )
+            msg, restored, channel = await BookingPaymentService.refund_booking(
+                booking=booking,
+                title="Inara Flow",
+                reason="Class cancelled",
+            )
+
+        self.assertIsNone(channel)
+        self.assertFalse(restored)
+        self.assertNotIn("wallet", msg.lower())
+        mock_wallet_refund.assert_not_awaited()
+
+    async def test_gateway_refund_missing_reference_never_credits_wallet(self):
+        booking = SimpleNamespace(
+            id="bkg_noref_1",
+            userId="user_1",
+            amountPaid=50.0,
+            paymentMethod="GATEWAY",
+            paymentLogId=None,
+        )
+
+        with patch("app.services.booking_payment_service.prisma") as prisma_mock, patch(
+            "app.services.booking_payment_service.WalletService.refund_to_wallet",
+            new_callable=AsyncMock,
+        ) as mock_wallet_refund:
+            prisma_mock.paymentlog = SimpleNamespace(find_first=AsyncMock(return_value=None))
+            msg, restored, channel = await BookingPaymentService.refund_booking(
+                booking=booking,
+                title="Inara Flow",
+                reason="Class cancelled",
+            )
+
+        self.assertIsNone(channel)
+        self.assertFalse(restored)
+        mock_wallet_refund.assert_not_awaited()
+
+    async def test_claim_gateway_payment_log_skips_already_refunded_log(self):
+        from app.core.payment_guards import claim_gateway_payment_log
+
+        refunded_log = SimpleNamespace(id="plog_ref_1", status="REFUNDED")
+        with patch("app.core.payment_guards.prisma") as prisma_mock:
+            prisma_mock.paymentlog = SimpleNamespace(
+                find_first=AsyncMock(return_value=refunded_log),
+                update_many=AsyncMock(),
+            )
+            claimed = await claim_gateway_payment_log(
+                module="BOOKING",
+                reference_id="BOOKING-TEST99",
+                invoice_id="0808155129071750134182",
+            )
+
+        self.assertIsNone(claimed)
+        prisma_mock.paymentlog.update_many.assert_not_awaited()
+
+    async def test_admin_cancel_class_app_only_does_not_send_whatsapp(self):
+        cls = SimpleNamespace(
+            id="cls_app_only",
+            title="Morning Flow",
+            status=ClassStatus.SCHEDULED,
+            bookings=[
+                SimpleNamespace(
+                    id="b1",
+                    userId="u1",
+                    status=BookingStatus.CONFIRMED,
+                    amountPaid=0.0,
+                    paymentMethod="WALLET",
+                    paymentLogId=None,
+                )
+            ],
+        )
+
+        with patch("app.services.classes_service.ClassesService.check_class_permission", new_callable=AsyncMock, return_value=True), patch(
+            "app.services.classes_service.prisma"
+        ) as cls_prisma, patch(
+            "app.services.classes_service.dispatch_push_notification",
+            new_callable=AsyncMock,
+        ) as mock_notify:
+            cls_prisma.classes = SimpleNamespace(find_unique=AsyncMock(return_value=cls), update=AsyncMock())
+            cls_prisma.booking = SimpleNamespace(update=AsyncMock())
+            cls_prisma.user = SimpleNamespace(find_unique=AsyncMock(return_value=SimpleNamespace(id="u1", email="u1@example.com")))
+
+            await ClassesService.cancel_class(
+                CancelClass(
+                    classId="cls_app_only",
+                    reason="Coach away",
+                    notifyParticipants=True,
+                    refundPolicy="none",
+                    sendViaApp=True,
+                    sendViaWhatsApp=False,
+                    sendViaBoth=False,
+                ),
+                cancelled_by_user_id="admin_1",
+            )
+
+        mock_notify.assert_awaited_once()
+        kwargs = mock_notify.call_args.kwargs
+        self.assertTrue(kwargs["send_via_app"])
+        self.assertFalse(kwargs["send_via_whatsapp"])
+
+    async def test_admin_cancel_course_respects_channel_flags(self):
+        from app.models.courses_model import CancelCourse
+        from app.services.courses_service import CoursesService
+        from prisma.enums import CourseStatus
+
+        course = SimpleNamespace(
+            id="crs_1",
+            title="Intro Yoga",
+            status=CourseStatus.SCHEDULED,
+            bookings=[
+                SimpleNamespace(
+                    id="b1",
+                    userId="u1",
+                    status=BookingStatus.CONFIRMED,
+                    amountPaid=0.0,
+                    paymentMethod="WALLET",
+                    paymentLogId=None,
+                    user=SimpleNamespace(id="u1", email="u1@example.com"),
+                )
+            ],
+        )
+
+        with patch("app.services.courses_service.CoursesService.check_course_permission", new_callable=AsyncMock, return_value=True), patch(
+            "app.services.courses_service.prisma"
+        ) as crs_prisma, patch(
+            "app.services.courses_service.dispatch_push_notification",
+            new_callable=AsyncMock,
+        ) as mock_notify:
+            crs_prisma.course = SimpleNamespace(find_unique=AsyncMock(return_value=course), update=AsyncMock())
+            crs_prisma.booking = SimpleNamespace(update=AsyncMock())
+
+            await CoursesService.cancel_course(
+                CancelCourse(
+                    courseId="crs_1",
+                    reason="Rescheduled",
+                    notifyParticipants=True,
+                    refundPolicy="none",
+                    sendViaApp=False,
+                    sendViaWhatsApp=True,
+                    sendViaBoth=False,
+                ),
+                user_id="admin_1",
+            )
+
+        mock_notify.assert_awaited_once()
+        kwargs = mock_notify.call_args.kwargs
+        self.assertFalse(kwargs["send_via_app"])
+        self.assertTrue(kwargs["send_via_whatsapp"])
+
 
 if __name__ == "__main__":
     unittest.main()
